@@ -15,7 +15,7 @@ A, B = "[warehouse].[a](id:1)", "[warehouse].[b](id:2)"
 def test_each_role_gets_exactly_the_design_table() -> None:
     wanted = desired([A, B], [A])
     assert wanted["HQ"] == {
-        ("can_read", "Chart"), ("can_write", "Chart"), ("can_read", "Dashboard"),
+        ("can_read", "Dataset"), ("can_get_drill_info", "Dataset"), ("can_read", "Chart"), ("can_write", "Chart"), ("can_read", "Dashboard"),
         ("can_write", "Dashboard"), ("can_read", "Tag"), ("can_list", "Tags"),
     } | {("datasource_access", A), ("datasource_access", B)}
     assert wanted["Embed"] == {("can_read", "Dashboard"), ("can_read", "Chart"), ("can_read", "CurrentUserRestApi"), ("datasource_access", A)}

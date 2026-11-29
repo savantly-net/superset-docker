@@ -30,6 +30,14 @@ CERTIFIED = "certified"
 # The fixed grants of each role key, as (permission, view menu). The dataset grants come on top.
 BASE_GRANTS: dict[str, tuple[tuple[str, str], ...]] = {
     "HQ": (
+        # rc3-8: the dataset tools need can_read on Dataset, or Superset hides them, and HQ cannot
+        # find a dataset to chart (S7.6). The list holds the datasets of HQ's datasource_access
+        # only: the certified ones. HQ gets no can_write on Dataset, and the image disables
+        # create_dataset and create_virtual_dataset (D-8). Superset's MCP also gates dataset
+        # metadata on one of can_get_drill_info, can_get_or_create_dataset or can_write on Dataset
+        # (mcp_service/privacy.py); can_get_drill_info is the one that reads only.
+        ("can_read", "Dataset"),
+        ("can_get_drill_info", "Dataset"),
         ("can_read", "Chart"),
         ("can_write", "Chart"),
         ("can_read", "Dashboard"),
