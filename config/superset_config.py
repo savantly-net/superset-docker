@@ -511,7 +511,53 @@ MCP_JWKS_URI = os.environ.get("MCP_JWKS_URI") or None
 # `aud` (spike T-5 check 3). Separate more than one value with spaces or commas.
 _mcp_audience = [a for a in os.environ.get("MCP_JWT_AUDIENCE", "").replace(",", " ").split() if a]
 MCP_JWT_AUDIENCE = (_mcp_audience[0] if len(_mcp_audience) == 1 else _mcp_audience) or None
-MCP_REQUIRED_SCOPES = ["superset:read"]
+# S5.12. FranOps names the BI scopes `bi:<action>`. Superset checks `superset:<action>` for each
+# tool. The verifier requires `bi:read` on the token from the provider. Then the image removes each
+# `superset:` scope of the token, and adds the Superset scope of each `bi:` scope in this map. The
+# `bi:` scopes stay on the token, because fastmcp checks MCP_REQUIRED_SCOPES again on the result.
+# Add a later `bi:` scope to this map.
+BI_SCOPE_TO_SUPERSET = {"bi:read": "superset:read", "bi:write": "superset:write"}
+MCP_REQUIRED_SCOPES = ["bi:read"]
+
+
+def bi_scopes_to_superset(scopes) -> list:
+    """The token's scopes with no `superset:` scope of the provider, plus the mapped scopes."""
+    kept = [str(s) for s in scopes if not str(s).startswith("superset:")]
+    return kept + [BI_SCOPE_TO_SUPERSET[s] for s in kept if s in BI_SCOPE_TO_SUPERSET]
+
+
+def mcp_auth_factory(app):
+    """MCP_AUTH_FACTORY: Superset's default JWT verifier, with the scope map of S5.12.
+
+    The MCP service does not start when the default factory gives a different verifier. A
+    composite verifier (API key or guest token) would apply the map to scopes that do not come
+    from the provider.
+    """
+    from fastmcp.server.auth.providers.jwt import JWTVerifier
+    from superset.mcp_service.mcp_config import create_default_mcp_auth_factory, MCPAuthConfigError
+
+    verifier = create_default_mcp_auth_factory(app)
+    if not isinstance(verifier, JWTVerifier):
+        raise MCPAuthConfigError(f"the BI scope map needs a JWTVerifier, not {type(verifier).__name__}")
+    if list(verifier.required_scopes or []) != MCP_REQUIRED_SCOPES:
+        raise MCPAuthConfigError("the JWT verifier does not require MCP_REQUIRED_SCOPES")
+    verify = verifier.verify_token
+
+    async def verify_token(token):
+        access = await verify(token)
+        if access is None:
+            return None
+        scopes = bi_scopes_to_superset(access.scopes or [])
+        # With no Superset scope, Superset skips the per-tool scope check. Refuse the token instead.
+        if not any(s.startswith("superset:") for s in scopes):
+            return None
+        return access.model_copy(update={"scopes": scopes})
+
+    verifier.verify_token = verify_token
+    return verifier
+
+
+MCP_AUTH_FACTORY = mcp_auth_factory
 # Spike B-2 step 8. The setting is global, so HQ loses these tools too. It includes the three
 # tools of decision D-8 (execute_sql, create_virtual_dataset, create_dataset).
 MCP_DISABLED_TOOLS = {
