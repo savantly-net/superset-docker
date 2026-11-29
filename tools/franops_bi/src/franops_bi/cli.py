@@ -309,7 +309,8 @@ def cmd_certify(args: argparse.Namespace) -> int:
     if args.apply_roles and apply_roles_remote(client):
         # S5.14: the tags and the branch are done; only BI's certification badge is behind.
         print("error: BI tags the asset certified, but its certification badge is not set; "
-              "run franops-bi deploy, or certify again after the fix", file=sys.stderr)
+              "run franops-bi deploy, which calls the roles endpoint (a second certify stops "
+              "on the branch that exists)", file=sys.stderr)
         return 1
     print("next: push the branch and open the pull request")
     return 0
