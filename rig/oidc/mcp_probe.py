@@ -20,7 +20,8 @@ for each check, and exits 0 when each check passes.
 | an HQ token while FranOps answers 502 | the call fails |
 | HQ, then FranOps answers NONE | the call fails after MCP_ROLE_CACHE_SECONDS |
 | HQ, then a web login makes the row Admin | the next call fails, inside MCP_ROLE_CACHE_SECONDS |
-| a client registration request, the OAuth metadata documents | 4xx |
+| a client registration request, the authorization-server metadata | 4xx |
+| the resource metadata (S5.13) | 200; the resource `<MCP_BASE_URL>/mcp`, the issuer, `bi:read` and `bi:write`; the 401 names it |
 """
 
 import json
@@ -39,6 +40,8 @@ MCP_BASE = MCP_URL.rsplit("/", 1)[0]
 ISSUER = os.environ.get("OAUTH_ISSUER", "").rstrip("/")
 FRANOPS = os.environ.get("FRANOPS_URL", "").rstrip("/")
 AUDIENCE = os.environ.get("MCP_JWT_AUDIENCE", "")
+# S5.13: the public URL of BI. The rig names the MCP service's own address.
+BASE_URL = os.environ.get("MCP_BASE_URL", "").rstrip("/")
 CACHE_SECONDS = float(os.environ.get("MCP_ROLE_CACHE_SECONDS", "60"))
 # The MCP service's own log (rig/mcp-auth-check.sh writes it). A removed tool logs
 # `Unknown tool: '<name>'`; an RBAC refusal or a validation error does not.
@@ -74,6 +77,17 @@ def http(url, body=None, token=None, method=None):
     except urllib.error.HTTPError as err:
         response = err
     return response.status, response.read().decode()
+
+
+def www_authenticate(url):
+    """The WWW-Authenticate header of a POST with no token."""
+    request = urllib.request.Request(url, data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(request, timeout=30)
+    except urllib.error.HTTPError as err:
+        return err.headers.get("WWW-Authenticate", "")
+    return ""
 
 
 def rpc(method, params=None, token=None):
@@ -147,6 +161,8 @@ def main():
               cfg["MCP_API_KEY_ENABLED"] is False and cfg["MCP_EMBEDDED_GUEST_AUTH_ENABLED"] is False
               and not cfg.get("MCP_DEV_USERNAME"),
               [cfg["MCP_API_KEY_ENABLED"], cfg["MCP_EMBEDDED_GUEST_AUTH_ENABLED"], cfg.get("MCP_DEV_USERNAME")])
+        check("MCP_BASE_URL is set, so the factory publishes the resource metadata (S5.13)",
+              BASE_URL and cfg.get("MCP_BASE_URL") == BASE_URL, cfg.get("MCP_BASE_URL"))
         check("MCP_USER_RESOLVER is the image's resolver",
               getattr(cfg.get("MCP_USER_RESOLVER"), "__name__", "") == "mcp_user_resolver",
               getattr(cfg.get("MCP_USER_RESOLVER"), "__name__", None))
@@ -301,6 +317,26 @@ def main():
                                    ("/.well-known/oauth-authorization-server", "GET", None)):
             status, _ = http(f"{MCP_BASE}{path}", body, method=method)
             check(f"{method} {path}: 4xx", 400 <= status < 500, status)
+
+        # 8. S5.13: the resource metadata (RFC 9728) names the provider, and the 401 names it.
+        resource = f"{BASE_URL}/mcp"
+        metadata_url = f"{BASE_URL}/.well-known/oauth-protected-resource/mcp"
+        status, raw = http(f"{MCP_BASE}/.well-known/oauth-protected-resource/mcp")
+        try:
+            meta = json.loads(raw)
+        except ValueError:
+            meta = {}
+        check("the resource metadata: 200", status == 200, status)
+        check("the resource metadata names <MCP_BASE_URL>/mcp as the resource",
+              str(meta.get("resource", "")).rstrip("/") == resource, meta.get("resource"))
+        check("the resource metadata names the issuer as the only authorization server",
+              [str(a).rstrip("/") for a in meta.get("authorization_servers", [])] == [ISSUER],
+              meta.get("authorization_servers"))
+        check("the resource metadata names bi:read and bi:write",
+              {"bi:read", "bi:write"} <= set(meta.get("scopes_supported") or []), meta.get("scopes_supported"))
+        challenge = www_authenticate(MCP_URL)
+        check("the 401 of /mcp names the resource metadata",
+              f'resource_metadata="{metadata_url}"' in challenge, challenge[:160])
 
     print(f"mcp-probe: {sum(results)} of {len(results)} checks pass", flush=True)
     return 0 if all(results) else 1

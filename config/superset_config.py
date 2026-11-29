@@ -554,9 +554,32 @@ def mcp_auth_factory(app):
         return access.model_copy(update={"scopes": scopes})
 
     verifier.verify_token = verify_token
-    return verifier
+    if not MCP_BASE_URL:
+        return verifier
+    # S5.13. RemoteAuthProvider publishes the RFC 9728 document at
+    # /.well-known/oauth-protected-resource/mcp, and names it in the 401 of /mcp, so that a client
+    # finds the provider. It checks each token with the verifier above. It serves no client
+    # registration and no authorization-server metadata: the provider serves those.
+    from fastmcp.server.auth import RemoteAuthProvider
+
+    if not MCP_JWT_ISSUER:
+        raise MCPAuthConfigError("MCP_BASE_URL needs MCP_JWT_ISSUER, the authorization server")
+    return RemoteAuthProvider(
+        token_verifier=verifier,
+        authorization_servers=[MCP_JWT_ISSUER],
+        base_url=MCP_BASE_URL,
+        scopes_supported=MCP_SCOPES_SUPPORTED,
+        resource_name=MCP_RESOURCE_NAME,
+    )
 
 
+# S5.13. The public URL of BI, with no path: the resource is <MCP_BASE_URL>/mcp. Not set, the MCP
+# service publishes no resource metadata.
+MCP_BASE_URL = os.environ.get("MCP_BASE_URL", "").strip().rstrip("/") or None
+# The scopes that a client asks the provider for. `openid` and `offline_access` give a refresh
+# token from a provider that issues one; `bi:write` lets HQ make a chart.
+MCP_SCOPES_SUPPORTED = ["openid", "offline_access", "bi:read", "bi:write"]
+MCP_RESOURCE_NAME = os.environ.get("MCP_RESOURCE_NAME", "FranOps BI")
 MCP_AUTH_FACTORY = mcp_auth_factory
 # Spike B-2 step 8. The setting is global, so HQ loses these tools too. It includes the three
 # tools of decision D-8 (execute_sql, create_virtual_dataset, create_dataset).
