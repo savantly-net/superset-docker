@@ -164,7 +164,8 @@ Each other answer refuses the call, so a user whom FranOps no longer answers `HQ
 time. An `HQ` user with no Superset user yet is made with the `HQ` role. The `HQ` role must exist. There
 is no API key, no guest token, no fixed user, and no client registration. The ten tools of spike B-2
 step 8 are off for each caller (`MCP_DISABLED_TOOLS`), among them `execute_sql`, `create_virtual_dataset`,
-and `create_dataset`. The FranOps call runs on the service's event loop, for at most
+and `create_dataset`, and so is `manage_dashboard_certification` (S5.14): Superset's certification badge
+follows the tag `certified`, which `franops-bi deploy` and `certify` set. The FranOps call runs on the service's event loop, for at most
 `FRANOPS_TIMEOUT_SECONDS`.
 
 `rig/mcp-auth-check.sh` is the MCP check. It starts the rig with `rig/compose.mcp.yml`, runs

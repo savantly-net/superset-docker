@@ -11,8 +11,11 @@ The order of the steps is the safety of the command:
    a user who is not a reviewer (`403`), so a user who is not a reviewer stops here, before the
    repository changes. `draft` goes first: a half swap leaves neither tag, never both.
 4. Read the tags back: `certified`, and no `draft`.
-5. Write the YAML into `bi/` with `tags: [certified]`, on a new branch, and commit it. The
-   reviewer pushes the branch and opens the pull request. The command never pushes.
+5. Write the YAML into `bi/` with `tags: [certified]` and Superset's badge (S5.14), on a new
+   branch, and commit it. The reviewer pushes the branch and opens the pull request. The
+   command never pushes.
+6. The CLI then calls the roles endpoint of the image, which sets the badge in BI on each asset
+   with the tag and clears it on each asset without it (S5.14, `badges.follow_tags`).
 
 A reviewer is an account that BI lets write tags on another user's asset: an `Admin`, which in
 the MVP is a Savantly operator (D-6). `HQ` has `can_read` on Tag only.
@@ -32,6 +35,7 @@ from typing import Any, Protocol
 
 import yaml
 
+from . import badges
 from . import bundle as b
 from .client import SupersetError
 
@@ -194,7 +198,8 @@ def certify(client: Client, asset_type: str, asset_id: int, repo: str | pathlib.
     rel = target_path(asset_type, doc, bi)
     swapped = swap_tags(client, asset_type, asset_id)
 
-    out = dict(doc)
+    # The badge travels in the YAML too (S5.14), so the deploy of the branch changes nothing.
+    out = badges.stamp(folder, doc)
     out["tags"] = [b.CERTIFIED]
     try:
         _git(repo, "switch", "--quiet", "-c", branch)

@@ -12,6 +12,8 @@ whether the MVP provider issues that scope is pointer item 56.
 |---|---|
 | the deployed fixture | each certified chart, dashboard and dataset has `certified` and no `draft` |
 | HQ: list_datasets, get_dataset_info on the raw dataset (rc3-8, S7.6) | the certified datasets and not the raw one; the info call fails |
+| HQ: list_datasets(certified=true) (S5.14 AC1) | exactly the datasets with the tag `certified` |
+| the same, after the control grant on the raw dataset (S5.14 AC1) | still not the raw one, which the list without the filter now holds |
 | HQ, `bi:read` only: list_charts, then generate_chart (S5.12 AC1) | the certified charts; generate_chart fails, and makes no chart |
 | HQ, `bi:read` and the provider's `superset:write`: generate_chart (S5.12) | fails, and makes no chart |
 | HQ, `bi:write`: generate_chart, saved, on a certified dataset (S7.1 AC1, S5.12 AC2) | a chart on that dataset, made by oidc:<sub> |
@@ -143,6 +145,18 @@ def main():
         refused = not ok or bool(parse(text).get("error"))
         check("rc3-8: HQ get_dataset_info on the raw dataset fails", refused, f"{status} ok={ok} {text[:120]}")
 
+        # S5.14 AC1: Superset's own certified filter returns the tagged datasets, and no other.
+        def hq_datasets(**request):
+            args = {"request": request} if request else None
+            status, ok, text = call("list_datasets", mint("hq", scope=READ_SCOPE), args, limit=None)
+            found = {d.get("id") for d in parse(text).get("datasets", []) if isinstance(d, dict)}
+            return status, ok, found
+
+        status, ok, found = hq_datasets(certified=True)
+        check("S5.14 AC1: HQ list_datasets(certified=true) lists exactly the tagged datasets",
+              status == 200 and ok and found == {d.id for d in datasets},
+              f"{status} ok={ok} found={sorted(found)} tagged={sorted(d.id for d in datasets)}")
+
         target = datasets[0]
 
         def chart_request(name):
@@ -243,6 +257,12 @@ def main():
                         "chart_name": "control chart on raw", "save_chart": True, "generate_preview": False}})
         check("control: with a grant on the raw dataset, the same call makes a chart",
               ok and charts_on_raw() == 1, f"{status} {text[:90]}; charts on raw {charts_on_raw()}")
+        # S5.14 AC1: HQ now reads the raw dataset, and the certified filter still leaves it out.
+        _, _, every = hq_datasets()
+        status, ok, found = hq_datasets(certified=True)
+        check("S5.14 AC1: with the grant, list_datasets holds the raw dataset, and certified=true does not",
+              raw_id in every and ok and raw_id not in found and found == {d.id for d in datasets},
+              f"all={sorted(every)} certified={sorted(found)}")
         hq = sm.find_role("HQ")
         sm.del_permission_role(hq, pv)
         for chart in db.session.query(Slice).filter_by(datasource_id=raw_id).all():

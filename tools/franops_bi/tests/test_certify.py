@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from franops_bi import bundle as b
+from franops_bi.badges import CERTIFIED_BY, DETAILS
 from franops_bi.certify import CertifyError, certify
 
 FIXTURE = pathlib.Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "bi"
@@ -107,6 +108,8 @@ def test_a_draft_chart_is_swapped_exported_and_committed_on_a_new_branch(repo):
     assert git(repo, "diff", "--name-only", "main", "HEAD").split() == [result.path]
     written = yaml.safe_load((repo / result.path).read_text())
     assert written["tags"] == ["certified"] and written["uuid"] == NEW_UUID
+    # S5.14: the badge travels in the YAML, so the deploy of the branch changes nothing
+    assert (written["certified_by"], written["certification_details"]) == (CERTIFIED_BY, DETAILS)
     # the folder still loads, and deploy's rewrite keeps the tag
     rewritten = b.rewrite(b.load(repo / "bi"))
     assert yaml.safe_load(rewritten[result.path.removeprefix("bi/")])["tags"] == ["certified"]

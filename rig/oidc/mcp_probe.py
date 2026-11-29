@@ -7,13 +7,13 @@ for each check, and exits 0 when each check passes.
 
 | Case | Expected |
 |---|---|
-| the shipped MCP settings | auth on; the scope `bi:read` and the factory of S5.12; no API key, guest token or fixed user; the ten tools of B-2 step 8, each a tool of this Superset |
+| the shipped MCP settings | auth on; the scope `bi:read` and the factory of S5.12; no API key, guest token or fixed user; the ten tools of B-2 step 8 and `manage_dashboard_certification` (S5.14), each a tool of this Superset |
 | no token, a token that is not a JWT | 401 |
 | no `aud`, a wrong `aud`, a wrong `iss`, a key not in the JWKS, an expired token | 401 |
 | a token without `bi:read` | refused (401 or 403) |
 | a token with `superset:read` and `superset:write` and no `bi:` scope (S5.12 AC3) | 401 |
 | an HQ token, no Superset user yet | the call runs as `oidc:<sub>`, made with HQ; the action log row names that user |
-| the HQ token: tools/list | none of the ten tools |
+| the HQ token: tools/list | none of the eleven tools; `manage_dashboard_certification` fails as a tool that is not there (S5.14 AC3) |
 | the HQ token: execute_sql, create_virtual_dataset, create_dataset | each call fails as an unknown tool, also through `call_tool` |
 | an HQ user without the HQ role | the next call gives the role back |
 | a franchisee token (FranOps: NONE) | the call fails; no user `oidc:<sub>` |
@@ -60,6 +60,9 @@ B2_DISABLED = {
     "find_users", "execute_sql", "get_chart_sql", "open_sql_lab_with_context", "list_rls_filters",
     "get_rls_filter_info", "list_users", "get_user_info", "create_virtual_dataset", "create_dataset",
 }
+# S5.14 (item 54): Superset's certification badge follows the tag, so HQ may not set it.
+S514_DISABLED = {"manage_dashboard_certification"}
+DISABLED = B2_DISABLED | S514_DISABLED
 D8_TOOLS = ("execute_sql", "create_virtual_dataset", "create_dataset")
 
 
@@ -166,8 +169,8 @@ def main():
         check("MCP_USER_RESOLVER is the image's resolver",
               getattr(cfg.get("MCP_USER_RESOLVER"), "__name__", "") == "mcp_user_resolver",
               getattr(cfg.get("MCP_USER_RESOLVER"), "__name__", None))
-        check("MCP_DISABLED_TOOLS is the list of spike B-2 step 8", set(cfg["MCP_DISABLED_TOOLS"]) == B2_DISABLED,
-              sorted(set(cfg["MCP_DISABLED_TOOLS"]) ^ B2_DISABLED))
+        check("MCP_DISABLED_TOOLS is the list of spike B-2 step 8 and S5.14", set(cfg["MCP_DISABLED_TOOLS"]) == DISABLED,
+              sorted(set(cfg["MCP_DISABLED_TOOLS"]) ^ DISABLED))
         # A name that is not a tool is removed with a warning only, so a renamed tool would come
         # back. Each name must be a tool function of this Superset.
         import superset.mcp_service as mcp_pkg
@@ -175,8 +178,8 @@ def main():
         defined = set()
         for path in Path(mcp_pkg.__file__).parent.glob("*/tool/*.py"):
             defined |= set(re.findall(r"^(?:async )?def ([a-z_]+)\(", path.read_text(), re.M))
-        check("each disabled name is a tool of this Superset", B2_DISABLED <= defined,
-              sorted(B2_DISABLED - defined))
+        check("each disabled name is a tool of this Superset", DISABLED <= defined,
+              sorted(DISABLED - defined))
 
         # The HQ role comes from `franops-bi roles apply` on a deployed BI. Here it may read
         # dashboards, so an HQ call has a tool that it may run.
@@ -255,16 +258,18 @@ def main():
             found = {t["name"] for t in json.loads(text)}
         except (ValueError, TypeError, KeyError):
             found = set()
-        check("HQ: tools/list and search_tools list tools, and none of the ten",
-              "list_dashboards" in found and not (listed | found) & B2_DISABLED,
-              f"{len(listed)} listed, {len(found)} found; {sorted((listed | found) & B2_DISABLED)}")
+        check("HQ: tools/list and search_tools list tools, and none of the eleven",
+              "list_dashboards" in found and not (listed | found) & DISABLED,
+              f"{len(listed)} listed, {len(found)} found; {sorted((listed | found) & DISABLED)}")
         args = {"database_id": 1, "sql": "select 1", "table_name": "x"}
         # A failure alone proves nothing: the rig's HQ role cannot run these tools, and the
         # arguments do not validate. Each call must fail because the tool is not there.
-        for tool in D8_TOOLS:
-            for label, name, arguments in (("", tool, args),
+        # S5.14 AC3: HQ cannot set Superset's certification badge on a dashboard.
+        cert_args = {"request": {"identifier": 1, "certified_by": "HQ", "certification_details": "x"}}
+        for tool, tool_args in [(t, args) for t in D8_TOOLS] + [("manage_dashboard_certification", cert_args)]:
+            for label, name, arguments in (("", tool, tool_args),
                                            (" through the call_tool proxy", "call_tool",
-                                            {"name": tool, "arguments": args})):
+                                            {"name": tool, "arguments": tool_args})):
                 seen = unknown_tool_lines(tool)
                 status, ok, text = call(name, token, arguments)
                 time.sleep(0.3)
