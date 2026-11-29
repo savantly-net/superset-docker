@@ -214,6 +214,15 @@ def main():
             status, ok, text = call("list_dashboards", mint("hq", client_id=client))
             check(f"{label}: refused", status in (401, 403) or not ok, f"{status} {text[:80]}")
         check("no refused token made a user", user_of("hq") is None, None)
+        # rc3-7: the refusal names the client and the audience, so an operator can allow-list it.
+        try:
+            log = MCP_LOG.read_text(errors="replace")
+        except OSError:
+            log = ""
+        check("the MCP log names a refused client and its audience",
+              f"client=other-clerk-client aud={AUDIENCE}" in log and "client=- aud=" in log,
+              [line[line.find("mcp client refused"):][:120] for line in log.splitlines()
+               if "mcp client refused" in line][:2])
 
         # 2. An HQ token, with no Superset user yet: the resolver makes it.
         token = mint("hq")
@@ -329,9 +338,9 @@ def main():
         check("the resource metadata: 200", status == 200, status)
         check("the resource metadata names <MCP_BASE_URL>/mcp as the resource",
               str(meta.get("resource", "")).rstrip("/") == resource, meta.get("resource"))
-        check("the resource metadata names the issuer as the only authorization server",
-              [str(a).rstrip("/") for a in meta.get("authorization_servers", [])] == [ISSUER],
-              meta.get("authorization_servers"))
+        # Item 89: an exact string, as the provider's `issuer`; no `/` added.
+        check("the resource metadata names the issuer, spelled exactly, as the only authorization server",
+              meta.get("authorization_servers") == [ISSUER], meta.get("authorization_servers"))
         check("the resource metadata names bi:read and bi:write",
               {"bi:read", "bi:write"} <= set(meta.get("scopes_supported") or []), meta.get("scopes_supported"))
         challenge = www_authenticate(MCP_URL)
