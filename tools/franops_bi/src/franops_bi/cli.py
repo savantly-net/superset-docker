@@ -68,8 +68,15 @@ def apply_roles_remote(client: Superset) -> int:
         print(f"error: {ROLES_PATH} returned HTTP {status}{hint}: {json.dumps(body, default=str)}",
               file=sys.stderr)
         return 1
+    from .badges import BadgeResult
     from .roles import Result, RoleChange
 
+    raw_badges = body.get("badges")
+    if not isinstance(raw_badges, dict):
+        # An image older than S5.14 applies the roles and answers 200, but sets no badge.
+        print(f"error: {ROLES_PATH} returned no badges (is the image older than S5.14?); "
+              "Superset's certification badge is not set", file=sys.stderr)
+        return 1
     result = Result(
         roles=[RoleChange(n, r.get("added", []), r.get("removed", []))
                for n, r in (body.get("roles") or {}).items()],
@@ -77,6 +84,8 @@ def apply_roles_remote(client: Superset) -> int:
         datasets=int(body.get("datasets", 0)),
         scorecard=int(body.get("scorecardDatasets", 0)),
         uncertified=[str(x) for x in body.get("uncertifiedEmbedded") or []],
+        badges=BadgeResult(set=dict(raw_badges.get("set") or {}),
+                           cleared=dict(raw_badges.get("cleared") or {})),
     )
     for line in result.lines():
         print(line)
@@ -297,6 +306,12 @@ def cmd_certify(args: argparse.Namespace) -> int:
         return 1
     done = "swapped draft for certified" if result.swapped else "was certified already"
     print(f"{args.type} {args.id}: {done}; wrote {result.path} on the branch {result.branch}")
+    if args.apply_roles and apply_roles_remote(client):
+        # S5.14: the tags and the branch are done; only BI's certification badge is behind.
+        print("error: BI tags the asset certified, but its certification badge is not set; "
+              "run franops-bi deploy, which calls the roles endpoint (a second certify stops "
+              "on the branch that exists)", file=sys.stderr)
+        return 1
     print("next: push the branch and open the pull request")
     return 0
 
@@ -369,6 +384,13 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("type", choices=sorted(TYPES))
     c.add_argument("id", type=int)
     c.add_argument("--repo", required=True, help="the brand repository; its bi/ folder gets the YAML")
+    c.add_argument(
+        "--apply-roles",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="after the swap, call the image's roles endpoint, which also sets Superset's "
+        "certification badge on each certified asset (S5.14) (default: on)",
+    )
     _credentials(c)
     c.set_defaults(func=cmd_certify)
 

@@ -17,6 +17,8 @@ real permission path. The admin is the reviewer (D-6: Savantly operators).
 | admin: `certify chart`, then `certify dashboard` (S7.5 AC1) | `certified` alone; one commit each |
 | `validate` and `deploy` of the branch, then an export (S7.5 AC2) | the same YAML; the hook tags nothing |
 | the certified list after the certify (S7.4 AC1) | still no asset with `draft` |
+| the drafts, then the certified chart and dashboard (S5.14 AC2) | no badge; then Superset's badge |
+| admin removes `certified` from the dashboard, and puts a badge on the raw dataset; then `certify` of the REST draft (S5.14 AC2) | the chart gets the badge; the dashboard and the raw dataset lose it |
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ import zipfile
 
 import yaml
 
+from franops_bi.badges import CERTIFIED_BY, DETAILS
 from franops_bi.client import Superset
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -128,6 +131,20 @@ def page_status(client, path):
         return err.code
 
 
+BADGE = (CERTIFIED_BY, DETAILS)
+
+
+def badge_of(client, kind, asset_id):
+    """(certified_by, certification_details) of a chart or dashboard, as BI returns them."""
+    body = client.request("GET", f"/api/v1/{kind}/{asset_id}")[1].get("result", {})
+    return body.get("certified_by") or None, body.get("certification_details") or None
+
+
+def dataset_extra(client, dataset_id):
+    extra = client.request("GET", f"/api/v1/dataset/{dataset_id}")[1].get("result", {}).get("extra")
+    return extra if isinstance(extra, str) else json.dumps(extra or {})
+
+
 def certified_view_clean(hq, admin, label):
     certified, drafts = tagged(hq, "certified"), tagged(admin, "draft")
     check(f"S7.4 AC1 {label}: HQ's certified list holds no asset with draft",
@@ -203,12 +220,19 @@ def main():
     check("S7.5 AC3: the repository has no new branch and no change",
           git(repo, "branch", "--list").split() == ["*", "main"] and not git(repo, "status", "--porcelain"))
 
+    # S5.14 AC2 control: a draft has no badge.
+    check("S5.14 AC2: before the certify, the draft chart and dashboard have no badge",
+          badge_of(admin, "chart", mcp_chart) == (None, None) and badge_of(admin, "dashboard", mcp_board) == (None, None),
+          [badge_of(admin, "chart", mcp_chart), badge_of(admin, "dashboard", mcp_board)])
+
     # AC1: the reviewer.
     for kind, asset_id in (("chart", mcp_chart), ("dashboard", mcp_board)):
         code, out = franops_bi("certify", kind, str(asset_id), "--repo", str(repo))
         draft, cert = tagged(admin, "draft"), tagged(admin, "certified")
         check(f"S7.5 AC1: certify {kind} as the reviewer swaps draft for certified",
               code == 0 and (kind, asset_id) in cert and (kind, asset_id) not in draft, out.splitlines()[-2:])
+        check(f"S5.14 AC2: certify {kind} sets Superset's badge on it in BI",
+              badge_of(admin, kind, asset_id) == BADGE, [badge_of(admin, kind, asset_id), out.splitlines()[-3:]])
     log = git(repo, "log", "--format=%s", "main..HEAD").splitlines()
     check("S7.5 AC1: one commit for each certify, on the new branches", len(log) == 2, log)
     check("S7.5 AC1: the work tree is clean", not git(repo, "status", "--porcelain"))
@@ -242,6 +266,26 @@ def main():
         check(f"S7.5 AC2: after the deploy, the {kind} is certified and not draft",
               (kind, asset_id) in tagged(admin, "certified") and (kind, asset_id) not in tagged(admin, "draft"))
     certified_view_clean(hq, admin, "after the deploy")
+
+    # S5.14 AC2, the other half: an asset that loses the tag loses the badge at the next certify.
+    status, _ = admin.request("DELETE", f"/api/v1/tag/3/{mcp_board}/certified/", expect=None)
+    rows = admin.get("/api/v1/dataset/", columns=["id", "table_name", "schema"], page_size=100)["result"]
+    raw = next((int(r["id"]) for r in rows if (r["schema"], r["table_name"]) == ("raw_callrail", "calls")), None)
+    stale = json.dumps({"certification": {"certified_by": "someone", "details": "by hand"}})
+    put, _ = admin.request("PUT", f"/api/v1/dataset/{raw}", {"extra": stale}, expect=None) if raw else (None, None)
+    check("S5.14 AC2 setup: the dashboard loses certified, and the raw dataset holds a badge with no tag",
+          status == 200 and ("dashboard", mcp_board) not in tagged(admin, "certified")
+          and put == 200 and '"certification":' in dataset_extra(admin, raw), [status, raw, put])
+    code, out = franops_bi("certify", "chart", str(rest_chart), "--repo", str(repo))
+    check("S5.14 AC2: certify of the REST draft sets the badge on it",
+          code == 0 and badge_of(admin, "chart", rest_chart) == BADGE,
+          [badge_of(admin, "chart", rest_chart), out.splitlines()[-3:]])
+    check("S5.14 AC2: the same certify clears the badge on the dashboard that lost the tag",
+          badge_of(admin, "dashboard", mcp_board) == (None, None), badge_of(admin, "dashboard", mcp_board))
+    check("S5.14 AC2: and removes the certification key of the raw dataset",
+          '"certification":' not in dataset_extra(admin, raw), dataset_extra(admin, raw))
+    check("S5.14 AC2: the certified chart of the first certify keeps its badge",
+          badge_of(admin, "chart", mcp_chart) == BADGE, badge_of(admin, "chart", mcp_chart))
 
     shutil.rmtree(work, ignore_errors=True)
     print(f"certify-check: {sum(results)} of {len(results)} checks pass", flush=True)

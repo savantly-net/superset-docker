@@ -9,6 +9,9 @@ changes nothing. It runs in process, inside the BI image, in two places:
 - `POST /api/v1/franops/roles/apply/` (config/franops_api.py), which `franops-bi deploy` calls
   after each import, so that a newly certified dataset gets its grants at once.
 
+The same commit makes Superset's certification badge follow the tag `certified` on each dataset,
+chart and dashboard (S5.14, `badges.follow_tags`); `franops-bi certify` calls the endpoint too.
+
 The dataset grants are `datasource_access`. `HQ` gets each dataset tagged `certified`. `Embed` and
 `GuestIssuer` get the scorecard datasets only (item 69): each certified dataset of a chart on a
 dashboard with an embedded config. BI has no scorecard mark, and an embedded dashboard is the one a
@@ -24,6 +27,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from typing import Iterable
+
+from .badges import BadgeResult
 
 CERTIFIED = "certified"
 
@@ -85,10 +90,12 @@ class Result:
     datasets: int
     scorecard: int = 0
     uncertified: list[str] = field(default_factory=list)  # embedded datasets with no grant
+    badges: BadgeResult = field(default_factory=BadgeResult)  # S5.14
 
     @property
     def changed(self) -> bool:
-        return any(r.changed for r in self.roles) or self.service_account in ("created", "updated")
+        return (any(r.changed for r in self.roles) or self.service_account in ("created", "updated")
+                or any(self.badges.set.values()) or any(self.badges.cleared.values()))
 
     def as_dict(self) -> dict:
         return {
@@ -97,6 +104,7 @@ class Result:
             "uncertifiedEmbedded": self.uncertified,
             "serviceAccount": self.service_account,
             "roles": {r.name: {"added": r.added, "removed": r.removed} for r in self.roles},
+            "badges": self.badges.as_dict(),
             "changed": self.changed,
         }
 
@@ -110,6 +118,7 @@ class Result:
             else:
                 out.append(f"role {r.name}: unchanged")
         out.append(f"service account: {self.service_account}")
+        out += self.badges.lines()
         return out
 
 
@@ -167,13 +176,16 @@ def apply(service_password: str | None = None) -> Result:
     config = current_app.config
     names = role_names(config)
     try:
-        ids = [
-            row.object_id
-            for row in db.session.query(TaggedObject)
-            .join(Tag, Tag.id == TaggedObject.tag_id)
-            .filter(Tag.name == CERTIFIED, TaggedObject.object_type == ObjectType.dataset)
-            .all()
-        ]
+        def certified_ids(object_type) -> list[int]:
+            return [
+                row.object_id
+                for row in db.session.query(TaggedObject)
+                .join(Tag, Tag.id == TaggedObject.tag_id)
+                .filter(Tag.name == CERTIFIED, TaggedObject.object_type == object_type)
+                .all()
+            ]
+
+        ids = certified_ids(ObjectType.dataset)
         datasets = db.session.query(SqlaTable).filter(SqlaTable.id.in_(ids)).all() if ids else []
         embedded_ids = {
             slc.datasource_id
@@ -239,12 +251,20 @@ def apply(service_password: str | None = None) -> Result:
                         salt_length=config.get("FAB_PASSWORD_HASH_SALT_LENGTH", 16),
                     )
                     account = "updated"
+        # S5.14: Superset's certification badge follows the tag, in the same commit.
+        from .badges import follow_tags
+
+        badge_result = follow_tags(db.session, {
+            "datasets": ids,
+            "charts": certified_ids(ObjectType.chart),
+            "dashboards": certified_ids(ObjectType.dashboard),
+        })
         db.session.commit()
     except Exception:
         db.session.rollback()
         raise
     return Result(roles=changes, service_account=account, datasets=len(datasets),
-                  scorecard=len(scorecard_ids), uncertified=uncertified)
+                  scorecard=len(scorecard_ids), uncertified=uncertified, badges=badge_result)
 
 
 def service_password_from_env(env_name: str = "BI_SERVICE_PASSWORD") -> str | None:

@@ -614,7 +614,9 @@ MCP_SCOPES_SUPPORTED = ["openid", "offline_access", "bi:read", "bi:write"]
 MCP_RESOURCE_NAME = os.environ.get("MCP_RESOURCE_NAME", "FranOps BI")
 MCP_AUTH_FACTORY = mcp_auth_factory
 # Spike B-2 step 8. The setting is global, so HQ loses these tools too. It includes the three
-# tools of decision D-8 (execute_sql, create_virtual_dataset, create_dataset).
+# tools of decision D-8 (execute_sql, create_virtual_dataset, create_dataset). S5.14 (item 54)
+# adds manage_dashboard_certification: Superset's badge follows the tag `certified`, which only
+# a reviewer sets (D-6), and HQ has can_write on Dashboard.
 MCP_DISABLED_TOOLS = {
     "find_users",
     "execute_sql",
@@ -626,6 +628,7 @@ MCP_DISABLED_TOOLS = {
     "get_user_info",
     "create_virtual_dataset",
     "create_dataset",
+    "manage_dashboard_certification",
 }
 
 try:

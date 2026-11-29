@@ -22,6 +22,8 @@ from typing import Any
 
 import yaml
 
+from . import badges
+
 ASSET_TYPES = ("databases", "datasets", "charts", "dashboards")
 
 # Superset 7.0.0rc2 writes the `tags` list of an import only for charts and dashboards
@@ -223,9 +225,10 @@ def certify(asset_type: str, doc: dict[str, Any]) -> dict[str, Any]:
 
     Charts and dashboards get `tags: [certified]`, which replaces any tag list they hold: an
     import sets the object's tags to exactly this list (spike T-3). Each asset gets
-    `is_managed_externally: true`.
+    `is_managed_externally: true`. Each dataset, chart and dashboard gets Superset's
+    certification badge (S5.14, `badges.stamp`).
     """
-    out = dict(doc)
+    out = badges.stamp(asset_type, doc)
     if asset_type in MANAGED_TYPES:
         out["is_managed_externally"] = True
     if asset_type in TAGGED_TYPES:

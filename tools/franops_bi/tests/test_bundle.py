@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from franops_bi import bundle as b
+from franops_bi.badges import CERTIFIED_BY, DETAILS
 from franops_bi.cli import main
 
 FIXTURE = pathlib.Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "bi"
@@ -83,8 +84,16 @@ def test_rewrite_marks_each_asset_and_keeps_its_other_keys(bi: pathlib.Path) -> 
             assert after["tags"] == ["certified"]
         else:
             assert "tags" not in after
-        rest = {k: v for k, v in after.items() if k not in ("tags", "is_managed_externally")}
-        assert rest == {k: v for k, v in doc.items() if k not in ("tags", "is_managed_externally")}
+        # S5.14: the badge. A database has none.
+        marks = ("tags", "is_managed_externally", "certified_by", "certification_details", "extra")
+        if asset_type in ("charts", "dashboards"):
+            assert (after["certified_by"], after["certification_details"]) == (CERTIFIED_BY, DETAILS)
+        if asset_type == "datasets":
+            assert after["extra"] == {"certification": {"certified_by": CERTIFIED_BY, "details": DETAILS}}
+        if asset_type == "databases":
+            marks = ("tags", "is_managed_externally")
+        rest = {k: v for k, v in after.items() if k not in marks}
+        assert rest == {k: v for k, v in doc.items() if k not in marks}
 
 
 def test_rewrite_never_writes_the_source_folder(bi: pathlib.Path) -> None:
