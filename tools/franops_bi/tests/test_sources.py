@@ -84,6 +84,22 @@ def test_merge_carries_the_brand_metadata_and_warehouse(tmp_path):
     assert yaml.safe_load(files["charts/CallRail_calls_per_location_1.yaml"])["tags"] == [b.CERTIFIED]
 
 
+def test_merge_drops_the_catalog_of_each_source_dataset(tmp_path):
+    # An export from the rig names the catalog `warehouse`; the sandbox database is `franops`.
+    folder = tmp_path / "callrail"
+    shutil.copytree(SOURCES / "callrail", folder)
+    for ds in (folder / "datasets").rglob("*.yaml"):
+        d = yaml.safe_load(ds.read_text())
+        d["catalog"] = "warehouse"
+        ds.write_text(yaml.safe_dump(d))
+    files = b.rewrite(b.merge(b.load(folder, source=True), b.load(BRAND)))
+    datasets = [yaml.safe_load(t) for rel, t in files.items() if rel.startswith("datasets/")]
+    assert datasets and all(d["catalog"] is None for d in datasets)
+    # merge copies the document: the loaded source keeps its catalog.
+    assert all(yaml.safe_load(p.read_text())["catalog"] == "warehouse"
+               for p in (folder / "datasets").rglob("*.yaml"))
+
+
 def test_merge_refuses_a_brand_without_the_warehouse_uuid(tmp_path):
     brand = tmp_path / "bi"
     shutil.copytree(BRAND, brand)

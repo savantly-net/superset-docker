@@ -18,7 +18,7 @@ def test_each_role_gets_exactly_the_design_table() -> None:
         ("can_read", "Chart"), ("can_write", "Chart"), ("can_read", "Dashboard"),
         ("can_write", "Dashboard"), ("can_read", "Tag"), ("can_list", "Tags"),
     } | {("datasource_access", A), ("datasource_access", B)}
-    assert wanted["Embed"] == {("can_read", "Dashboard"), ("can_read", "Chart"), ("datasource_access", A)}
+    assert wanted["Embed"] == {("can_read", "Dashboard"), ("can_read", "Chart"), ("can_read", "CurrentUserRestApi"), ("datasource_access", A)}
     assert wanted["GuestIssuer"] == {("can_grant_guest_token", "SecurityRestApi"), ("datasource_access", A)}
 
 

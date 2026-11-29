@@ -83,7 +83,7 @@ with app.app_context():
     issuer = sm.find_role("GuestIssuer") or sm.add_role("GuestIssuer")
     issuer.permissions = [*grants, *access]
     embed = sm.find_role("Embed") or sm.add_role("Embed")
-    embed.permissions = [*access, pv("can_read", "Dashboard"), pv("can_read", "Chart")]
+    embed.permissions = [*access, pv("can_read", "Dashboard"), pv("can_read", "Chart"), pv("can_read", "CurrentUserRestApi")]
     db.session.commit()
 
     user = sm.find_user(username=SERVICE_USER)

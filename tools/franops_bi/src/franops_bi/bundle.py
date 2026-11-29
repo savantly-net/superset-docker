@@ -175,6 +175,10 @@ def merge(source: Bundle, brand: Bundle) -> Bundle:
     Superset resolves a dataset's `database_uuid` inside the ZIP only, so the warehouse
     database travels with each source import. Raise BundleError when the brand's `bi/` has no
     database with WAREHOUSE_UUID, or when a source asset reuses a brand UUID.
+
+    A source dataset loses its `catalog`. An export names the database of the BI it came from
+    (`warehouse` on the rig), and each brand names its warehouse database. Superset refuses a
+    catalog that is not the connection's default, and a null catalog is the default.
     """
     problems: list[str] = []
     brand_dbs = brand.assets("databases")
@@ -192,9 +196,12 @@ def merge(source: Bundle, brand: Bundle) -> Bundle:
     merged = Bundle(root=source.root)
     merged.documents["metadata.yaml"] = brand.documents["metadata.yaml"]
     merged.documents.update(brand_dbs)
-    merged.documents.update(
-        {rel: doc for rel, doc in source.documents.items() if rel != "metadata.yaml"}
-    )
+    for rel, doc in source.documents.items():
+        if rel == "metadata.yaml":
+            continue
+        if _asset_type(rel) == "datasets" and isinstance(doc, dict) and "catalog" in doc:
+            doc = {**doc, "catalog": None}
+        merged.documents[rel] = doc
     merged.texts["metadata.yaml"] = (brand.root / "metadata.yaml").read_text(encoding="utf-8")
     return merged
 
