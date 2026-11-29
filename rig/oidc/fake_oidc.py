@@ -131,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
         payload = {"iss": body.get("iss", ISSUER), "sub": USERS[name]["sub"], "client_id": "rig-mcp-client",
                    "org_id": "org_rig0001", "iat": now, "nbf": now - 5,
                    "exp": now + int(body.get("exp_in", 300)), "jti": "oat_" + secrets.token_urlsafe(8),
-                   "scope": body.get("scope", "openid email profile superset:read")}
+                   "scope": body.get("scope", "openid email profile bi:read")}
         if body.get("aud", "absent") is not None:
             payload["aud"] = body.get("aud", ISSUER)
         # Item 53: a token of another client, or of no client (`"client_id": null`).

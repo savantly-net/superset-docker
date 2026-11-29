@@ -135,11 +135,16 @@ does not start until these are set:
 - `MCP_JWT_AUDIENCE`: the BI URL. An MCP client sends `resource=<BI URL>` (RFC 8707), and the provider
   writes it into `aud` (spike T-5 check 3). Separate more than one value with spaces or commas.
 - `MCP_JWT_ISSUER` defaults to `OIDC_ISSUER` or `OAUTH_ISSUER`. The token must hold the scope
-  `superset:read`.
+  `bi:read`. A write tool also needs `bi:write`.
 - `FRANOPS_URL` and `FRANOPS_BI_API_KEY`, as for the web login.
 - `MCP_ALLOWED_CLIENT_IDS`: the OAuth clients whose tokens MCP accepts, separated by spaces or commas.
   The provider gives the BI audience to each of its clients, so the resolver also reads the token's
   `client_id` (else `azp`). An empty list refuses each token.
+
+The BI scopes are FranOps' names (S5.12). Superset checks `superset:read` and `superset:write` for each
+tool, so the image's `MCP_AUTH_FACTORY` translates the scopes of each verified token: it removes each
+`superset:` scope from the provider, and adds `superset:read` for `bi:read` and `superset:write` for
+`bi:write` (the map is `BI_SCOPE_TO_SUPERSET`). A `superset:` scope from the provider grants nothing.
 
 The username of a token is `oidc:<sub>`, the user of the web login. At each resolution the image asks
 FranOps `userinfo` for the `sub`, and keeps an `HQ` answer for `MCP_ROLE_CACHE_SECONDS` (default `60`).
@@ -153,7 +158,7 @@ and `create_dataset`. The FranOps call runs on the service's event loop, for at 
 `rig/mcp-auth-check.sh` is the MCP check. It starts the rig with `rig/compose.mcp.yml`, runs
 `superset mcp run` inside `rig-superset`, and runs `rig/oidc/mcp_probe.py` there. The fake provider mints
 JWT access tokens in the shape of T-5 check 3. No token and each bad token (no or a wrong `aud`, a wrong
-`iss`, a foreign key, expired, no `superset:read`) get `401`. An HQ token runs as `oidc:<sub>`, and the
+`iss`, a foreign key, expired, no `bi:read`, only `superset:read` and `superset:write`) get `401`. An HQ token runs as `oidc:<sub>`, and the
 action log row names that user. The disabled tools fail, also through the `call_tool` proxy of the tool
 search. A franchisee, a user whom FranOps answers `502` for, and a user demoted to `NONE` are refused.
 `/register` and the OAuth metadata get `404`. The MCP log holds no email, key, or token.
@@ -166,7 +171,8 @@ deploy of the certify branch whose re-export equals the file. An HQ chart on a c
 does a dashboard. `create_dataset` and `create_virtual_dataset` are not there, and `generate_chart` on a
 dataset of the raw table answers "not found" and makes no chart; with a grant on that dataset, the same call
 makes one. A second deploy keeps `certified` on the certified assets, and the hook never tags an imported
-asset. The rig's tokens carry `superset:write`, which a write tool needs.
+asset. A `bi:read` token lists the charts, and its `generate_chart` fails, also with the provider's
+`superset:write` beside it; the `bi:write` token makes the chart.
 
 ## Certify a draft (S7.5)
 `franops-bi certify chart|dashboard <id> --repo <brand repository>` runs as a reviewer: an account that BI

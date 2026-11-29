@@ -5,13 +5,15 @@ certified fixture (tests/fixtures/bi) and the script started `superset mcp run` 
 one PASS or FAIL line for each check, and exits 0 when each check passes.
 
 The rig gives the HQ role the grants of design/bi-image.md. Nothing in the image makes the role
-yet (pointer item 49). The rig's tokens carry `superset:write`, which a write tool needs; whether
-the MVP provider issues that scope is pointer item 56.
+yet (pointer item 49). A write tool needs `bi:write` (S5.12: the image maps it to `superset:write`);
+whether the MVP provider issues that scope is pointer item 56.
 
 | Case | Expected |
 |---|---|
 | the deployed fixture | each certified chart, dashboard and dataset has `certified` and no `draft` |
-| HQ: generate_chart, saved, on a certified dataset (S7.1 AC1) | a chart on that dataset, made by oidc:<sub> |
+| HQ, `bi:read` only: list_charts, then generate_chart (S5.12 AC1) | the certified charts; generate_chart fails, and makes no chart |
+| HQ, `bi:read` and the provider's `superset:write`: generate_chart (S5.12) | fails, and makes no chart |
+| HQ, `bi:write`: generate_chart, saved, on a certified dataset (S7.1 AC1, S5.12 AC2) | a chart on that dataset, made by oidc:<sub> |
 | that chart (S7.3 AC1) | the tag `draft` at once, and not `certified` |
 | HQ: generate_dashboard with that chart | a dashboard with the tag `draft` |
 | HQ: create_dataset, create_virtual_dataset on the raw table (S7.1 AC2) | each fails as a tool that is not there |
@@ -28,7 +30,8 @@ import time
 from mcp_probe import call, mint, unknown_tool_lines
 from rig_users import USERS
 
-WRITE_SCOPE = "openid email profile superset:read superset:write"
+READ_SCOPE = "openid email profile bi:read"
+WRITE_SCOPE = "openid email profile bi:read bi:write"
 RAW_SCHEMA, RAW_TABLE = "raw_callrail", "calls"
 
 
@@ -127,19 +130,41 @@ def main():
         token = mint("hq", scope=WRITE_SCOPE)
         owner = f"oidc:{USERS['hq']['sub']}"
 
-        # 1. S7.1 AC1: an MCP chart on a certified dataset.
         target = datasets[0]
-        status, ok, text = call("generate_chart", token, {
-            "request": {"dataset_id": target.id, "config": table_config("location_key"),
-                        "chart_name": "HQ draft on a certified dataset", "save_chart": True,
-                        "generate_preview": False}}, limit=None)
+
+        def chart_request(name):
+            return {"request": {"dataset_id": target.id, "config": table_config("location_key"),
+                                "chart_name": name, "save_chart": True, "generate_preview": False}}
+
+        def charts_named(name):
+            db.session.expire_all()
+            return db.session.query(Slice).filter_by(slice_name=name).count()
+
+        # S5.12 AC1: `bi:read` lists charts, and a write tool fails. The same call with `bi:write`
+        # below is the control.
+        read_token = mint("hq", scope=READ_SCOPE)
+        status, ok, text = call("list_charts", read_token, limit=None)
+        check("S5.12 AC1: HQ with bi:read only lists the certified charts",
+              status == 200 and ok and any(c.slice_name in text for c in charts), f"{status} ok={ok} {text[:120]}")
+        status, ok, text = call("generate_chart", read_token, chart_request("HQ chart with bi:read"), limit=None)
+        check("S5.12 AC1: HQ with bi:read only: generate_chart fails, and makes no chart",
+              not ok and charts_named("HQ chart with bi:read") == 0, f"{status} ok={ok} {text[:120]}")
+        # S5.12: the image removes each `superset:` scope of the provider, so this token cannot write.
+        status, ok, text = call("generate_chart", mint("hq", scope=READ_SCOPE + " superset:write"),
+                                chart_request("HQ chart with superset:write"), limit=None)
+        check("S5.12: HQ with bi:read and the provider's superset:write: generate_chart fails, and makes no chart",
+              not ok and charts_named("HQ chart with superset:write") == 0, f"{status} ok={ok} {text[:120]}")
+
+        # 1. S7.1 AC1 and S5.12 AC2: with bi:write, an MCP chart on a certified dataset.
+        status, ok, text = call("generate_chart", token, chart_request("HQ draft on a certified dataset"),
+                                limit=None)
         db.session.expire_all()
         made = (db.session.query(Slice).filter_by(slice_name="HQ draft on a certified dataset")
                 .order_by(Slice.id.desc()).first())
         hq_user = sm.find_user(username=owner)
         editors = [] if made is None else [e.user_id for e in made.editors]
         creator = None if made is None else made.created_by_fk
-        check("S7.1 AC1: HQ generate_chart on a certified dataset makes a chart on it",
+        check("S7.1 AC1, S5.12 AC2: HQ with bi:write: generate_chart on a certified dataset makes a chart on it",
               status == 200 and ok and made is not None and made.datasource_id == target.id,
               f"{status} ok={ok} {text[:120] if not ok else ''}")
         check("S7.1 AC1: the HQ user made the chart and is its editor",

@@ -7,10 +7,11 @@ for each check, and exits 0 when each check passes.
 
 | Case | Expected |
 |---|---|
-| the shipped MCP settings | auth on; no API key, guest token or fixed user; the ten tools of B-2 step 8, each a tool of this Superset |
+| the shipped MCP settings | auth on; the scope `bi:read` and the factory of S5.12; no API key, guest token or fixed user; the ten tools of B-2 step 8, each a tool of this Superset |
 | no token, a token that is not a JWT | 401 |
 | no `aud`, a wrong `aud`, a wrong `iss`, a key not in the JWKS, an expired token | 401 |
-| a token without `superset:read` | refused (401 or 403) |
+| a token without `bi:read` | refused (401 or 403) |
+| a token with `superset:read` and `superset:write` and no `bi:` scope (S5.12 AC3) | 401 |
 | an HQ token, no Superset user yet | the call runs as `oidc:<sub>`, made with HQ; the action log row names that user |
 | the HQ token: tools/list | none of the ten tools |
 | the HQ token: execute_sql, create_virtual_dataset, create_dataset | each call fails as an unknown tool, also through `call_tool` |
@@ -136,8 +137,12 @@ def main():
               cfg["MCP_AUTH_ENABLED"] is True and cfg["MCP_JWKS_URI"] and cfg["MCP_JWT_AUDIENCE"] == AUDIENCE
               and cfg["MCP_JWT_ISSUER"] == ISSUER and cfg["MCP_JWT_ALGORITHM"] == "RS256",
               {k: bool(cfg.get(k)) for k in ("MCP_JWKS_URI", "MCP_JWT_AUDIENCE", "MCP_JWT_ISSUER")})
-        check("the required scope is superset:read", cfg["MCP_REQUIRED_SCOPES"] == ["superset:read"],
+        check("the required scope is bi:read", cfg["MCP_REQUIRED_SCOPES"] == ["bi:read"],
               cfg["MCP_REQUIRED_SCOPES"])
+        check("MCP_AUTH_FACTORY is the image's factory, with the BI scope map",
+              getattr(cfg.get("MCP_AUTH_FACTORY"), "__name__", "") == "mcp_auth_factory"
+              and cfg.get("BI_SCOPE_TO_SUPERSET") == {"bi:read": "superset:read", "bi:write": "superset:write"},
+              getattr(cfg.get("MCP_AUTH_FACTORY"), "__name__", None))
         check("no API key, no guest token, no MCP_DEV_USERNAME",
               cfg["MCP_API_KEY_ENABLED"] is False and cfg["MCP_EMBEDDED_GUEST_AUTH_ENABLED"] is False
               and not cfg.get("MCP_DEV_USERNAME"),
@@ -183,7 +188,10 @@ def main():
             status, _, _ = call("list_dashboards", mint("hq", **claims))
             check(f"{label}: 401", status == 401, status)
         status, _, _ = call("list_dashboards", mint("hq", scope="openid email profile"))
-        check("no superset:read scope: refused", status in (401, 403), status)
+        check("no bi:read scope: refused", status in (401, 403), status)
+        # S5.12 AC3: the provider's `superset:` scopes do not count. Only a `bi:` scope does.
+        status, _, _ = call("list_dashboards", mint("hq", scope="openid email profile superset:read superset:write"))
+        check("superset:read and superset:write, no bi: scope: 401", status == 401, status)
         # Item 53 (NFR-6): the provider gives the BI audience to each of its clients.
         for label, client in (("a client not in MCP_ALLOWED_CLIENT_IDS", "other-clerk-client"),
                               ("a token with no client_id", None)):
