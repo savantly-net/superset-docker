@@ -37,8 +37,10 @@ BASE_GRANTS: dict[str, tuple[tuple[str, str], ...]] = {
         ("can_read", "Tag"),
         ("can_list", "Tags"),
     ),
-    # Chart data is 403 without can_read on Chart (T-4).
-    "Embed": (("can_read", "Dashboard"), ("can_read", "Chart")),
+    # Chart data is 403 without can_read on Chart (T-4). The embedded app first reads
+    # GET /api/v1/me/roles/ (can_read on CurrentUserRestApi) and stops with "Embedded authentication failed"
+    # on a 403 (AWS sandbox, 2026-11-28).
+    "Embed": (("can_read", "Dashboard"), ("can_read", "Chart"), ("can_read", "CurrentUserRestApi")),
     "GuestIssuer": (("can_grant_guest_token", "SecurityRestApi"),),
 }
 
