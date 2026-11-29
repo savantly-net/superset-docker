@@ -11,6 +11,7 @@ whether the MVP provider issues that scope is pointer item 56.
 | Case | Expected |
 |---|---|
 | the deployed fixture | each certified chart, dashboard and dataset has `certified` and no `draft` |
+| HQ: list_datasets, get_dataset_info on the raw dataset (rc3-8, S7.6) | the certified datasets and not the raw one; the info call fails |
 | HQ, `bi:read` only: list_charts, then generate_chart (S5.12 AC1) | the certified charts; generate_chart fails, and makes no chart |
 | HQ, `bi:read` and the provider's `superset:write`: generate_chart (S5.12) | fails, and makes no chart |
 | HQ, `bi:write`: generate_chart, saved, on a certified dataset (S7.1 AC1, S5.12 AC2) | a chart on that dataset, made by oidc:<sub> |
@@ -97,7 +98,7 @@ def main():
 
         # The HQ grants of design/bi-image.md. Since S5.9 the deploy sets them; these lines are a no-op.
         hq = sm.find_role("HQ") or sm.add_role("HQ")
-        grants = [("can_read", "Chart"), ("can_write", "Chart"), ("can_read", "Dashboard"),
+        grants = [("can_read", "Dataset"), ("can_get_drill_info", "Dataset"), ("can_read", "Chart"), ("can_write", "Chart"), ("can_read", "Dashboard"),
                   ("can_write", "Dashboard"), ("can_read", "Tag"), ("can_list", "Tags")]
         for perm, view in grants:
             pv = sm.find_permission_view_menu(perm, view)
@@ -129,6 +130,18 @@ def main():
 
         token = mint("hq", scope=WRITE_SCOPE)
         owner = f"oidc:{USERS['hq']['sub']}"
+
+        # rc3-8 (S7.6): HQ finds the certified datasets with the dataset tools, and only those.
+        status, ok, text = call("list_datasets", mint("hq", scope=READ_SCOPE), limit=None)
+        listed = {d.get("id") for d in parse(text).get("datasets", []) if isinstance(d, dict)}
+        check("rc3-8: HQ list_datasets lists each certified dataset",
+              status == 200 and ok and {d.id for d in datasets} <= listed, f"{status} ok={ok} {sorted(listed)}")
+        check("rc3-8: HQ list_datasets does not list the raw dataset", raw_id not in listed, sorted(listed))
+        status, ok, text = call("get_dataset_info", mint("hq", scope=READ_SCOPE), {"request": {"identifier": raw_id}},
+                                limit=None)
+        # A refusal can come back as a result with an `error` field.
+        refused = not ok or bool(parse(text).get("error"))
+        check("rc3-8: HQ get_dataset_info on the raw dataset fails", refused, f"{status} ok={ok} {text[:120]}")
 
         target = datasets[0]
 

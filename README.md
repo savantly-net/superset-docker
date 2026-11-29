@@ -295,7 +295,8 @@ SUPERSET_API_KEY=sst_... FRANOPS_BI_SOURCES_KEY=fran_... \
   makes and revokes a key in BI, and only Admin holds `ApiKey`. MCP keeps API keys off. With OAuth off,
   `--username` and `SUPERSET_PASSWORD` log in with the `db` provider instead.
 - **Roles (S5.9).** `franops-bi roles apply` sets `HQ`, `Embed`, and `GuestIssuer` to exactly the role
-  table of `design/bi-image.md`. `HQ` gets `datasource_access` on each `certified` dataset; `Embed` and
+  table of `design/bi-image.md`. `HQ` gets `datasource_access` on each `certified` dataset, and `can_read`
+  and `can_get_drill_info` on Dataset (rc3-8), so the MCP dataset tools list the certified datasets only; `Embed` and
   `GuestIssuer` get the certified datasets of the dashboards with an embedded config only (item 69), and
   the output names a dataset of an embedded dashboard that is not certified. After you turn on embedding
   for a dashboard, run `deploy` or the init task, or BI refuses its guest tokens. It gives the
