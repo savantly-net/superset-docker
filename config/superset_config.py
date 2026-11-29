@@ -577,7 +577,7 @@ def mcp_auth_factory(app):
 # service publishes no resource metadata.
 MCP_BASE_URL = os.environ.get("MCP_BASE_URL", "").strip().rstrip("/") or None
 # The scopes that a client asks the provider for. `openid` and `offline_access` give a refresh
-# token (Clerk); `bi:write` lets HQ make a chart.
+# token from a provider that issues one; `bi:write` lets HQ make a chart.
 MCP_SCOPES_SUPPORTED = ["openid", "offline_access", "bi:read", "bi:write"]
 MCP_RESOURCE_NAME = os.environ.get("MCP_RESOURCE_NAME", "FranOps BI")
 MCP_AUTH_FACTORY = mcp_auth_factory
