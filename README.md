@@ -140,6 +140,12 @@ does not start until these are set:
 - `MCP_ALLOWED_CLIENT_IDS`: the OAuth clients whose tokens MCP accepts, separated by spaces or commas.
   The provider gives the BI audience to each of its clients, so the resolver also reads the token's
   `client_id` (else `azp`). An empty list refuses each token.
+- `MCP_BASE_URL` (S5.13): the public URL of BI, with no path, for example `https://bi.example.com`.
+  When it is set, the service publishes its resource metadata (RFC 9728) at
+  `/.well-known/oauth-protected-resource/mcp`: the resource `<MCP_BASE_URL>/mcp`, the issuer as the
+  authorization server, and the scopes `openid`, `offline_access`, `bi:read` and `bi:write`. The `401`
+  of `/mcp` names that document, so an MCP client such as Claude finds the provider. When it is not
+  set, the service publishes no metadata, and a client needs the provider's details by hand.
 
 The BI scopes are FranOps' names (S5.12). Superset checks `superset:read` and `superset:write` for each
 tool, so the image's `MCP_AUTH_FACTORY` translates the scopes of each verified token: it removes each
@@ -161,7 +167,9 @@ JWT access tokens in the shape of T-5 check 3. No token and each bad token (no o
 `iss`, a foreign key, expired, no `bi:read`, only `superset:read` and `superset:write`) get `401`. An HQ token runs as `oidc:<sub>`, and the
 action log row names that user. The disabled tools fail, also through the `call_tool` proxy of the tool
 search. A franchisee, a user whom FranOps answers `502` for, and a user demoted to `NONE` are refused.
-`/register` and the OAuth metadata get `404`. The MCP log holds no email, key, or token.
+`/register` and the authorization-server metadata get `404`. The resource metadata names the
+resource, the issuer and the BI scopes, and the `401` names it (S5.13). The MCP log holds no email,
+key, or token.
 
 `rig/hq-access-check.sh` is the HQ access and draft check (S7.1, S7.3). It deploys `tests/fixtures/bi`,
 gives `HQ` the grants of the design (rig only: nothing in the image makes the role yet), and runs
