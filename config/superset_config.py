@@ -561,10 +561,42 @@ def mcp_auth_factory(app):
     # finds the provider. It checks each token with the verifier above. It serves no client
     # registration and no authorization-server metadata: the provider serves those.
     from fastmcp.server.auth import RemoteAuthProvider
+    from mcp.server.auth.routes import cors_middleware
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
 
     if not MCP_JWT_ISSUER:
         raise MCPAuthConfigError("MCP_BASE_URL needs MCP_JWT_ISSUER, the authorization server")
-    return RemoteAuthProvider(
+
+    class ExactIssuerProvider(RemoteAuthProvider):
+        """RemoteAuthProvider whose document names the issuer exactly as configured (item 89).
+
+        fastmcp writes each authorization server through pydantic's AnyHttpUrl, which adds a `/`
+        to a URL with no path. A client compares that entry with the provider's `issuer` as an
+        exact string (RFC 8414 3.3), so the document must keep the issuer's own spelling.
+        """
+
+        def get_routes(self, mcp_path=None):
+            routes = super().get_routes(mcp_path)
+            body = {
+                "resource": str(self._get_resource_url(mcp_path)),
+                "authorization_servers": [MCP_JWT_ISSUER],
+                "scopes_supported": MCP_SCOPES_SUPPORTED,
+                "bearer_methods_supported": ["header"],
+                "resource_name": MCP_RESOURCE_NAME,
+            }
+
+            async def metadata(request):
+                return JSONResponse(body, headers={"Cache-Control": "public, max-age=3600"})
+
+            return [
+                Route(r.path, endpoint=cors_middleware(metadata, ["GET", "OPTIONS"]), methods=["GET", "OPTIONS"])
+                if isinstance(r, Route) and r.path.startswith("/.well-known/oauth-protected-resource")
+                else r
+                for r in routes
+            ]
+
+    return ExactIssuerProvider(
         token_verifier=verifier,
         authorization_servers=[MCP_JWT_ISSUER],
         base_url=MCP_BASE_URL,
@@ -619,7 +651,8 @@ def mcp_user_resolver(app, access_token) -> str:
     the HQ role, and an HQ user without the HQ role gets it again.
 
     The resolver runs on the MCP event loop, so the FranOps call blocks it for at most
-    FRANOPS_TIMEOUT_SECONDS. Nothing here logs a claim other than `sub`, an email, or a token.
+    FRANOPS_TIMEOUT_SECONDS. Nothing here logs an email, a token, or a claim other than `sub`,
+    the client and the audience.
     """
     claims = getattr(access_token, "claims", None)
     claims = dict(claims) if isinstance(claims, dict) else {}
@@ -629,6 +662,11 @@ def mcp_user_resolver(app, access_token) -> str:
     username = f"oidc:{sub}"
     client_id = str(claims.get("client_id") or claims.get("azp") or "").strip()
     if client_id not in MCP_ALLOWED_CLIENT_IDS:
+        # The client and the audience are not secrets. The line tells an operator which value
+        # to add to MCP_ALLOWED_CLIENT_IDS, and which audience the provider issued.
+        aud = claims.get("aud")
+        aud = " ".join(str(a) for a in aud) if isinstance(aud, (list, tuple)) else str(aud or "-")
+        logger.warning("mcp client refused: sub=%s client=%s aud=%s", sub, client_id or "-", aud)
         raise MCPUserRefused("the token's client is not in MCP_ALLOWED_CLIENT_IDS")
 
     import time

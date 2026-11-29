@@ -144,8 +144,14 @@ does not start until these are set:
   When it is set, the service publishes its resource metadata (RFC 9728) at
   `/.well-known/oauth-protected-resource/mcp`: the resource `<MCP_BASE_URL>/mcp`, the issuer as the
   authorization server, and the scopes `openid`, `offline_access`, `bi:read` and `bi:write`. The `401`
-  of `/mcp` names that document, so an MCP client such as Claude finds the provider. When it is not
-  set, the service publishes no metadata, and a client needs the provider's details by hand.
+  of `/mcp` names that document, so an MCP client such as Claude finds the provider. The document
+  spells the issuer exactly as `MCP_JWT_ISSUER` does, with no `/` added: a client compares it with
+  the provider's `issuer` as an exact string. When it is not set, the service publishes no
+  metadata, and a client needs the provider's details by hand.
+
+When `MCP_ALLOWED_CLIENT_IDS` refuses a token, the MCP log has the line `mcp client refused:
+sub=<sub> client=<client_id or azp> aud=<aud>`. Add that client to the list to allow it. A client
+that uses a Client ID Metadata Document has its URL as its client ID, the same for each user.
 
 The BI scopes are FranOps' names (S5.12). Superset checks `superset:read` and `superset:write` for each
 tool, so the image's `MCP_AUTH_FACTORY` translates the scopes of each verified token: it removes each
