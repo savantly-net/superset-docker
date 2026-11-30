@@ -173,6 +173,9 @@ jobs:
       - name: Roles and API key check (S5.9, S5.10) - roles from code, deploy and certify under OAuth with a key
         run: RIG_SKIP_BUILD=1 rig/roles-check.sh
 
+      - name: Brand logo and runtime package check (S5.15) - no runtime write below /app/superset/, the logo shows
+        run: RIG_SKIP_BUILD=1 rig/logo-check.sh
+
       - name: Login to Docker Hub
         if: steps.tag.outputs.publish == 'true'
         uses: docker/login-action@v4
