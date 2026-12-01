@@ -23,6 +23,7 @@
 import ast
 import logging
 import os
+import urllib.parse
 import urllib.request
 from datetime import timedelta
 from typing import Optional
@@ -49,51 +50,72 @@ def get_env_variable(var_name: str, default: Optional[str] = None) -> str:
             raise EnvironmentError(error_msg)
 
 
-def download_logo_from_url(logo_url: str) -> str:
-    """Download logo from URL and return local path."""
+# ---------------------------------------------------------------------------------------------
+# Brand logo (S5.15, NFR-20). APP_ICON is the URL of the brand's logo. The image never writes
+# below /app/superset/: each process downloads the logo into memory, and the route
+# BRAND_LOGO_ROUTE (installed by FLASK_APP_MUTATOR below) serves it from the BI origin. The
+# logo stays same-origin, so the default Content-Security-Policy (img-src 'self') allows it.
+# Superset 7 reads the navbar logo from the theme token brandLogoUrl, not from APP_ICON, so this
+# section sets the token in THEME_DEFAULT and THEME_DARK. A theme that an admin selects as the
+# system default in the UI overrides these tokens. If the download fails, the config sets
+# nothing, and Superset shows its own logo. rig/logo-check.sh proves it on each build.
+# ---------------------------------------------------------------------------------------------
+BRAND_LOGO_ROUTE = "/franops/brand-logo"
+_BRAND_LOGO_TYPES = frozenset(
+    {"image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/x-icon",
+     "image/vnd.microsoft.icon"}
+)
+_BRAND_LOGO_MAX_BYTES = 2 * 1024 * 1024
+_brand_logo: Optional[tuple] = None  # (bytes, content type) after a good download
+
+
+def fetch_brand_logo(logo_url: str, timeout: float = 10.0) -> Optional[tuple]:
+    """Download the logo into memory. Return (bytes, content type), or None on a failure."""
+    import mimetypes
+
     try:
-        # Create logos directory if it doesn't exist
-        logos_dir = Path("/app/superset/static/assets/images/")
-        logos_dir.mkdir(parents=True, exist_ok=True)
-
-        # Extract filename from URL or use default
-        filename = logo_url.split("/")[-1]
-        if not filename or "." not in filename:
-            filename = "app_logo.png"
-
-        local_path = logos_dir / filename
-
-        # Download the image with custom User-Agent
-        # This allows users to whitelist this agent in Cloudflare/WAF rules
-        request = urllib.request.Request(
-            logo_url,
-            headers={"User-Agent": "Superset-Logo-Fetcher/1.0"}
-        )
-        with urllib.request.urlopen(request) as response:
-            with open(local_path, "wb") as f:
-                f.write(response.read())
-
-        logger.info(f"Downloaded logo from {logo_url} to {local_path}")
-
-        return str(local_path)
-    except Exception as e:
-        logger.error(f"Failed to download logo from {logo_url}: {e}")
+        # The User-Agent lets an operator allow this fetch in Cloudflare or WAF rules.
+        request = urllib.request.Request(logo_url, headers={"User-Agent": "Superset-Logo-Fetcher/1.0"})
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            content_type = (response.headers.get_content_type() or "").lower()
+            body = response.read(_BRAND_LOGO_MAX_BYTES + 1)
+        if content_type not in _BRAND_LOGO_TYPES:
+            # A server can send a generic type for a file. Then the type comes from the URL path.
+            guessed, _ = mimetypes.guess_type(urllib.parse.urlsplit(logo_url).path)
+            content_type = (guessed or "").lower()
+        if content_type not in _BRAND_LOGO_TYPES:
+            logger.error("APP_ICON %s is not an image (type %r); using the default logo", logo_url, content_type)
+            return None
+        if not body or len(body) > _BRAND_LOGO_MAX_BYTES:
+            logger.error("APP_ICON %s is empty or larger than %d bytes", logo_url, _BRAND_LOGO_MAX_BYTES)
+            return None
+        return body, content_type
+    except Exception as e:  # noqa: BLE001 - a bad logo must not stop the start
+        logger.error("Failed to download logo from %s: %s", logo_url, e)
         return None
 
 
-# Handle APP_ICON environment variable
-# Only set APP_ICON if we successfully download the custom logo.
-# If download fails, don't set APP_ICON at all so Superset uses its built-in default.
-# Setting APP_ICON to None causes a crash in Superset's "show_watermark" check.
-app_logo_url = get_env_variable("APP_ICON", "")
+def _theme_with_logo(base_theme: dict, logo_path: str) -> dict:
+    """A new theme dict: a copy of base_theme with the brand logo. base_theme stays unchanged."""
+    import copy
+
+    theme = copy.deepcopy(base_theme)
+    theme.setdefault("token", {})["brandLogoUrl"] = logo_path
+    return theme
+
+
+app_logo_url = get_env_variable("APP_ICON", "").strip()
 
 if app_logo_url:
-    downloaded_logo_path = download_logo_from_url(app_logo_url)
-    if downloaded_logo_path:
-        # Strip /app/superset prefix to make path relative to web server root
-        relative_path = downloaded_logo_path.replace("/app/superset", "")
-        APP_ICON = relative_path
-        logger.info(f"APP_ICON set to: {APP_ICON}")
+    _brand_logo = fetch_brand_logo(app_logo_url)
+    if _brand_logo:
+        from superset.config import _THEME_DARK_BASE, _THEME_DEFAULT_BASE  # noqa: E402
+
+        # Do not set APP_ICON to None: Superset's "show_watermark" check then fails.
+        APP_ICON = BRAND_LOGO_ROUTE
+        THEME_DEFAULT = _theme_with_logo(_THEME_DEFAULT_BASE, BRAND_LOGO_ROUTE)
+        THEME_DARK = _theme_with_logo(_THEME_DARK_BASE, BRAND_LOGO_ROUTE)
+        logger.info("APP_ICON %s is served at %s", app_logo_url, BRAND_LOGO_ROUTE)
     else:
         logger.warning("Failed to download APP_ICON, using default logo")
 
@@ -842,7 +864,7 @@ if not _rls_check_is_off(get_env_variable("GUEST_TOKEN_REQUIRE_RLS", "true")):
 # tag `draft`, unless an import from the brand repository made it (`is_managed_externally`).
 # rig/hq-access-check.sh proves it on each build. The hook sits beside this file in the image
 # (/app/draft_hook.py). A superset_config_docker.py that sets FLASK_APP_MUTATOR replaces the
-# hook and the roles endpoint: call _franops_app_mutator(app) from that mutator.
+# hook, the roles endpoint and the brand logo route: call _franops_app_mutator(app) from that mutator.
 # ---------------------------------------------------------------------------------------------
 def _install_draft_hook(app) -> None:
     import importlib.util
@@ -874,9 +896,46 @@ def _install_franops_api(app) -> None:
     module.install(app)
 
 
+def _install_brand_logo(app) -> None:
+    """Serve the brand logo at BRAND_LOGO_ROUTE (S5.15). The route reads no file and needs no login.
+
+    Each process holds its own copy. A process whose download failed at start tries again on a
+    request, at most once each 60 s, because a page from another process can point at the route.
+    """
+    if not app_logo_url or "franops_brand_logo" in app.view_functions:
+        return
+    import time
+
+    from flask import Response, abort
+
+    next_try = [0.0]
+
+    def franops_brand_logo():
+        global _brand_logo
+        if _brand_logo is None and time.monotonic() >= next_try[0]:
+            next_try[0] = time.monotonic() + 60
+            _brand_logo = fetch_brand_logo(app_logo_url)
+        if _brand_logo is None:
+            abort(404)
+        body, content_type = _brand_logo
+        return Response(
+            body,
+            mimetype=content_type,
+            headers={
+                "Cache-Control": "public, max-age=3600",
+                # An SVG logo can hold a script. Talisman's CSP of BI covers this route and
+                # blocks an inline script; nosniff stops a browser that guesses another type.
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    app.add_url_rule(BRAND_LOGO_ROUTE, "franops_brand_logo", franops_brand_logo, methods=["GET"])
+
+
 def _franops_app_mutator(app) -> None:
     _install_draft_hook(app)
     _install_franops_api(app)
+    _install_brand_logo(app)
 
 
 FLASK_APP_MUTATOR = _franops_app_mutator

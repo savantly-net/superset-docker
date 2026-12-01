@@ -1,0 +1,31 @@
+# The brand logo override of the rig (S5.15). rig/logo-check.sh adds it to compose.yml.
+#
+# rig-logo serves rig/logo/ over HTTP inside the rig network. It runs the rig's own image (the
+# image holds Python), so the check pulls no other image. APP_ICON points rig-init and
+# rig-superset at the fixture logo, as the service environment of a deployed instance does.
+services:
+  rig-logo:
+    image: franops-bi-rig/superset:local
+    pull_policy: never
+    entrypoint: ["python", "-I", "-m", "http.server", "8000", "--directory", "/srv/logo"]
+    volumes:
+      - ./logo:/srv/logo:ro
+    healthcheck:
+      test: ["CMD", "python", "-I", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/brand-logo.png', timeout=5)"]
+      interval: 2s
+      timeout: 6s
+      retries: 30
+
+  rig-init:
+    environment:
+      APP_ICON: http://rig-logo:8000/brand-logo.png
+    depends_on:
+      rig-logo:
+        condition: service_healthy
+
+  rig-superset:
+    environment:
+      APP_ICON: http://rig-logo:8000/brand-logo.png
+    depends_on:
+      rig-logo:
+        condition: service_healthy

@@ -7,6 +7,7 @@
 #
 # Usage: rig/rig.sh up | down | status | psql | embed | rls-plan | restart
 # compose.oauth.yml turns OAuth on for rig-superset (RIG_OAUTH=1 rig/rig.sh restart).
+# compose.logo.yml sets APP_ICON to a fixture logo (rig/logo-check.sh, S5.15).
 name: franops-bi-rig
 
 x-superset: &superset

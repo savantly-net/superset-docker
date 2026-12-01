@@ -40,6 +40,7 @@ RIG_SKIP_BUILD=1 rig/oidc-login-check.sh
 RIG_SKIP_BUILD=1 rig/mcp-auth-check.sh
 RIG_SKIP_BUILD=1 rig/hq-access-check.sh
 RIG_SKIP_BUILD=1 rig/roles-check.sh
+RIG_SKIP_BUILD=1 rig/logo-check.sh
 ```
 
 - `check-no-provider-code.sh` fails when a line of `config/` or the `Dockerfile` names Clerk, the identity
@@ -49,8 +50,13 @@ RIG_SKIP_BUILD=1 rig/roles-check.sh
 - `check-package-unmodified.sh` compares both copies of the `superset` package (site-packages and
   `/app/superset`) in the built image with the base image, file by file, and fails on any change. At build
   time the image may add config, plugins and Python dependencies, but never write into the package. The check
-  does not see runtime writes: with `APP_ICON` set, `superset_config.py` downloads the logo into
-  `/app/superset/static/assets/images/`.
+  does not see runtime writes: `rig/logo-check.sh` checks those.
+- `rig/logo-check.sh` (S5.15, NFR-20) starts the rig with `rig/compose.logo.yml`, which sets `APP_ICON` to a
+  fixture logo. It runs the init task and requests `/health`, `/login/` and the logo. The login page must name
+  `/franops/brand-logo` in the default and the dark theme, and the route must send the bytes of the fixture.
+  Then `scripts/package_manifest.py` reads the package in the running container and in a new container of
+  the same image, and `scripts/compare_manifests.py` must find no change. A seeded write below `/app/superset/`
+  must make the compare fail.
 - `test-package-check.sh` builds `tests/fixtures/writes-into-package`, which writes into the package, and
   fails unless the check fails on it.
 - `smoke-test.sh` starts the image with a throwaway Postgres and expects `200` from `/health`.
@@ -213,6 +219,18 @@ from the brand repository made it (`is_managed_externally`). `FLASK_APP_MUTATOR`
 process that builds the app: the web workers, `superset mcp run`, Celery, and the CLI. A
 `superset_config_docker.py` that sets its own `FLASK_APP_MUTATOR` replaces the hook, so that mutator must
 call `_install_draft_hook(app)`.
+
+## Brand logo
+`APP_ICON` is the URL of the brand's logo (S5.15). Each process downloads it into memory at start (10 s
+timeout, 2 MiB at most, an image type only, User-Agent `Superset-Logo-Fetcher/1.0`). The route
+`/franops/brand-logo` serves it from the BI origin with no login, so the default Content-Security-Policy
+allows it. The config sets the theme token `brandLogoUrl` of `THEME_DEFAULT` and `THEME_DARK` to the route:
+Superset 7 reads the navbar logo from the theme, not from `APP_ICON`. Give `APP_ICON` to the init task too,
+because `superset init` copies the config themes into the database. The image writes no file for the logo.
+If the download fails, Superset shows its own logo. A theme that an admin selects as the system default in
+the UI overrides the logo. A `superset_config_docker.py` that sets its own `FLASK_APP_MUTATOR` must call
+`_franops_app_mutator(app)`, or the route is not installed. Under an app root (`SUPERSET_APP_ROOT`) the
+route gets no prefix.
 
 ## Sign-in (OIDC)
 `OAUTH_ENABLED=true` turns web login to one generic OpenID Connect provider (S5.2). There is no password
