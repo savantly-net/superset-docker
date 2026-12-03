@@ -220,17 +220,43 @@ process that builds the app: the web workers, `superset mcp run`, Celery, and th
 `superset_config_docker.py` that sets its own `FLASK_APP_MUTATOR` replaces the hook, so that mutator must
 call `_install_draft_hook(app)`.
 
-## Brand logo
-`APP_ICON` is the URL of the brand's logo (S5.15). Each process downloads it into memory at start (10 s
-timeout, 2 MiB at most, an image type only, User-Agent `Superset-Logo-Fetcher/1.0`). The route
-`/franops/brand-logo` serves it from the BI origin with no login, so the default Content-Security-Policy
-allows it. The config sets the theme token `brandLogoUrl` of `THEME_DEFAULT` and `THEME_DARK` to the route:
-Superset 7 reads the navbar logo from the theme, not from `APP_ICON`. Give `APP_ICON` to the init task too,
-because `superset init` copies the config themes into the database. The image writes no file for the logo.
-If the download fails, Superset shows its own logo. A theme that an admin selects as the system default in
-the UI overrides the logo. A `superset_config_docker.py` that sets its own `FLASK_APP_MUTATOR` must call
-`_franops_app_mutator(app)`, or the route is not installed. Under an app root (`SUPERSET_APP_ROOT`) the
-route gets no prefix.
+## Branding: Savantly BI and the brand logo
+The image brands BI in two layers. It writes no file below the superset package (NFR-20).
+
+**The product layer (Savantly BI).** The image holds the product brand in `/app/savantly_brand/`
+(`config/savantly_brand/` here): the logo for the light and the dark theme, the favicon, and the Apple touch
+icon. Each process reads them into memory, and the route `/savantly/brand/<name>` serves them with no login
+from the BI origin. The config sets `APP_NAME = "Savantly BI"` (browser titles, report emails, and the name of
+the MCP service), the theme tokens `brandLogoUrl`, `brandLogoAlt`, `brandSpinnerSvg`, `colorPrimary` and
+`colorLink`, and `FAVICONS`. Light theme: primary `#007c7c` (5.0:1 against white). Dark theme: primary
+`#04e5e5`, with dark text on solid fills.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `APP_NAME` | `Savantly BI` | The product name |
+| `BI_COLOR_PRIMARY` | `#007c7c` | The primary color of the light theme |
+| `BI_COLOR_PRIMARY_DARK` | `#04e5e5` | The primary color of the dark theme |
+| `BI_PRODUCT_BRAND` | `true` | `false` turns the product layer off: Superset's own look |
+| `BI_THEME_ADMIN` | `false` | `true` lets an admin select a system theme in the UI, which overrides these tokens |
+
+The themes are locked by default: `ENABLE_UI_THEME_ADMINISTRATION` is off, so BI uses the config themes
+only. `scripts/make_brand_assets.py` rebuilds the files from Poppins (SIL Open Font License); the logo holds
+the letters as outlines, so the image ships no font. `scripts/brand_probe.py` checks the product layer in
+the smoke test.
+
+**The brand layer (`APP_ICON`).** `APP_ICON` is the URL of the brand's logo (S5.15). Each process downloads it
+into memory at start (10 s timeout, 2 MiB at most, an image type only, User-Agent `Superset-Logo-Fetcher/1.0`).
+The route `/franops/brand-logo` serves it from the BI origin with no login, so the default
+Content-Security-Policy allows it. The brand logo replaces the product logo in the navbar of both themes, and
+the product name shows beside it (`LOGO_RIGHT_TEXT`). Give `APP_ICON` to the init task too. If the download
+fails, the navbar shows the product logo. A `superset_config_docker.py` that sets its own
+`FLASK_APP_MUTATOR` must call `_franops_app_mutator(app)`, or the brand routes are not installed.
+
+**Limit: no prefix.** The brand routes (`/savantly/brand/*` and `/franops/brand-logo`) get no app root
+(`SUPERSET_APP_ROOT`). Superset puts `STATIC_ASSETS_PREFIX` in front of the favicon and the logo paths, so a
+CDN prefix sends those requests to the CDN. Under either prefix, the logo and the favicons can show as broken
+images, and each process logs a warning at start. The image serves no brand file from Superset's static
+folder, because it does not write to the superset package (NFR-20).
 
 ## Sign-in (OIDC)
 `OAUTH_ENABLED=true` turns web login to one generic OpenID Connect provider (S5.2). There is no password

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke test: starts the image with its own CMD, as its default user, and expects 200 from
-# /health.
+# /health. Then scripts/brand_probe.py checks the product brand (Savantly BI) on the login page.
 #
 # Usage: scripts/smoke-test.sh <image> [timeout-seconds]
 #
@@ -77,6 +77,9 @@ except Exception:
 ' 2>/dev/null || echo 000)"
   if [ "$code" = "200" ]; then
     echo "smoke-test: OK: GET /health returned 200"
+    # The product brand (Savantly BI) with no APP_ICON: the deployed default.
+    docker exec -i "$APP" python -I - < "$(dirname "$0")/brand_probe.py" \
+      || { echo "smoke-test: the product brand probe failed" >&2; exit 1; }
     exit 0
   fi
   sleep 3
