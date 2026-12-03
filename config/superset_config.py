@@ -1053,11 +1053,32 @@ def _install_product_brand(app) -> None:
     app.add_url_rule(f"{PRODUCT_BRAND_ROUTE}/<name>", "savantly_brand_file", savantly_brand_file, methods=["GET"])
 
 
+def _warn_brand_prefix(app) -> None:
+    """Log a warning when a prefix moves the brand URLs away from the brand routes.
+
+    Superset puts STATIC_ASSETS_PREFIX in front of the favicon and the logo paths, and the brand
+    routes get no app root. Under either prefix, the browser asks for the brand files at a path
+    that the routes do not serve.
+    """
+    if not (_product_brand_files or _brand_logo):
+        return
+    static_prefix = str(app.config.get("STATIC_ASSETS_PREFIX") or "").rstrip("/")
+    app_root = (os.environ.get("SUPERSET_APP_ROOT") or str(app.config.get("APPLICATION_ROOT") or "/")).rstrip("/")
+    if static_prefix or app_root:
+        logger.warning(
+            "STATIC_ASSETS_PREFIX=%r or app root %r is set: the brand logo and the favicons "
+            "are not served under it and can show as broken images",
+            static_prefix,
+            app_root,
+        )
+
+
 def _franops_app_mutator(app) -> None:
     _install_draft_hook(app)
     _install_franops_api(app)
     _install_brand_logo(app)
     _install_product_brand(app)
+    _warn_brand_prefix(app)
 
 
 FLASK_APP_MUTATOR = _franops_app_mutator

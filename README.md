@@ -250,8 +250,13 @@ The route `/franops/brand-logo` serves it from the BI origin with no login, so t
 Content-Security-Policy allows it. The brand logo replaces the product logo in the navbar of both themes, and
 the product name shows beside it (`LOGO_RIGHT_TEXT`). Give `APP_ICON` to the init task too. If the download
 fails, the navbar shows the product logo. A `superset_config_docker.py` that sets its own
-`FLASK_APP_MUTATOR` must call `_franops_app_mutator(app)`, or the brand routes are not installed. Under an
-app root (`SUPERSET_APP_ROOT`) the routes get no prefix.
+`FLASK_APP_MUTATOR` must call `_franops_app_mutator(app)`, or the brand routes are not installed.
+
+**Limit: no prefix.** The brand routes (`/savantly/brand/*` and `/franops/brand-logo`) get no app root
+(`SUPERSET_APP_ROOT`). Superset puts `STATIC_ASSETS_PREFIX` in front of the favicon and the logo paths, so a
+CDN prefix sends those requests to the CDN. Under either prefix, the logo and the favicons can show as broken
+images, and each process logs a warning at start. The image serves no brand file from Superset's static
+folder, because it does not write to the superset package (NFR-20).
 
 ## Sign-in (OIDC)
 `OAUTH_ENABLED=true` turns web login to one generic OpenID Connect provider (S5.2). There is no password
