@@ -57,8 +57,8 @@ def get_env_variable(var_name: str, default: Optional[str] = None) -> str:
 # logo stays same-origin, so the default Content-Security-Policy (img-src 'self') allows it.
 # Superset 7 reads the navbar logo from the theme token brandLogoUrl, not from APP_ICON, so this
 # section sets the token in THEME_DEFAULT and THEME_DARK. A theme that an admin selects as the
-# system default in the UI overrides these tokens. If the download fails, the config sets
-# nothing, and Superset shows its own logo. rig/logo-check.sh proves it on each build.
+# system default in the UI overrides these tokens. If the download fails, the navbar shows the
+# product logo (below). rig/logo-check.sh proves it on each build.
 # ---------------------------------------------------------------------------------------------
 BRAND_LOGO_ROUTE = "/franops/brand-logo"
 _BRAND_LOGO_TYPES = frozenset(
@@ -95,29 +95,130 @@ def fetch_brand_logo(logo_url: str, timeout: float = 10.0) -> Optional[tuple]:
         return None
 
 
-def _theme_with_logo(base_theme: dict, logo_path: str) -> dict:
-    """A new theme dict: a copy of base_theme with the brand logo. base_theme stays unchanged."""
-    import copy
-
-    theme = copy.deepcopy(base_theme)
-    theme.setdefault("token", {})["brandLogoUrl"] = logo_path
-    return theme
-
-
 app_logo_url = get_env_variable("APP_ICON", "").strip()
 
 if app_logo_url:
     _brand_logo = fetch_brand_logo(app_logo_url)
     if _brand_logo:
-        from superset.config import _THEME_DARK_BASE, _THEME_DEFAULT_BASE  # noqa: E402
-
-        # Do not set APP_ICON to None: Superset's "show_watermark" check then fails.
-        APP_ICON = BRAND_LOGO_ROUTE
-        THEME_DEFAULT = _theme_with_logo(_THEME_DEFAULT_BASE, BRAND_LOGO_ROUTE)
-        THEME_DARK = _theme_with_logo(_THEME_DARK_BASE, BRAND_LOGO_ROUTE)
         logger.info("APP_ICON %s is served at %s", app_logo_url, BRAND_LOGO_ROUTE)
     else:
-        logger.warning("Failed to download APP_ICON, using default logo")
+        logger.warning("Failed to download APP_ICON, using the product logo")
+
+
+# ---------------------------------------------------------------------------------------------
+# Product brand: Savantly BI (design/bi-image.md, NFR-20). Two layers:
+#   1. The product layer is in the image: the name, the logo for the light and the dark theme,
+#      the favicon, the loading spinner and the primary colors. The files are in
+#      /app/savantly_brand/, outside the superset package, and PRODUCT_BRAND_ROUTE serves them
+#      from memory on the BI origin, so the default Content-Security-Policy allows them.
+#   2. The brand layer comes from APP_ICON (above). When the brand logo downloads, it takes the
+#      navbar, and the product name shows beside it (LOGO_RIGHT_TEXT).
+# APP_NAME overrides the product name, BI_COLOR_PRIMARY and BI_COLOR_PRIMARY_DARK override the
+# colors, and BI_PRODUCT_BRAND=false turns the product layer off (Superset's own look).
+# The themes come from this file only: ENABLE_UI_THEME_ADMINISTRATION is off, so an admin cannot
+# select another theme in the UI (BI_THEME_ADMIN=true turns it on). rig/logo-check.sh proves it.
+# ---------------------------------------------------------------------------------------------
+def _flag(name: str, default: bool) -> bool:
+    value = os.environ.get(name)
+    return default if value is None else value.strip().lower() in ("1", "true", "yes", "on")
+
+
+PRODUCT_BRAND = _flag("BI_PRODUCT_BRAND", True)
+PRODUCT_BRAND_ROUTE = "/savantly/brand"
+_PRODUCT_BRAND_DIR = Path(__file__).with_name("savantly_brand")
+_PRODUCT_BRAND_TYPES = {".svg": "image/svg+xml", ".png": "image/png"}
+_product_brand_files: dict = {}  # file name -> (bytes, content type)
+
+# Three bars that rise in turn. SMIL only: no script and no style element.
+PRODUCT_SPINNER_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="56" height="56" '
+    'role="img" aria-label="Loading">'
+    + "".join(
+        f'<rect x="{x}" y="18" width="9" height="32" rx="2" fill="#04e5e5">'
+        f'<animate attributeName="height" values="12;32;12" dur="1s" begin="{delay}s" '
+        f'repeatCount="indefinite"/>'
+        f'<animate attributeName="y" values="38;18;38" dur="1s" begin="{delay}s" '
+        f'repeatCount="indefinite"/></rect>'
+        for x, delay in ((14, 0), (27.5, 0.15), (41, 0.3))
+    )
+    + "</svg>"
+)
+
+
+def load_product_brand(folder: Path) -> dict:
+    """Read each brand file into memory. A missing folder gives {}: the config then uses Superset's look."""
+    files = {}
+    if folder.is_dir():
+        for path in sorted(folder.iterdir()):
+            content_type = _PRODUCT_BRAND_TYPES.get(path.suffix)
+            if content_type and path.is_file():
+                files[path.name] = (path.read_bytes(), content_type)
+    return files
+
+
+def _theme(base_theme: dict, tokens: dict) -> dict:
+    """A new theme dict: a copy of base_theme with tokens. base_theme stays unchanged."""
+    import copy
+
+    theme = copy.deepcopy(base_theme)
+    theme.setdefault("token", {}).update(tokens)
+    return theme
+
+
+if PRODUCT_BRAND:
+    _product_brand_files = load_product_brand(_PRODUCT_BRAND_DIR)
+    if not {"logo-light.svg", "logo-dark.svg", "mark.svg"} <= set(_product_brand_files):
+        logger.error("The product brand files are missing in %s; using Superset's look", _PRODUCT_BRAND_DIR)
+        PRODUCT_BRAND = False
+
+_light_tokens: dict = {}
+_dark_tokens: dict = {}
+if PRODUCT_BRAND:
+    APP_NAME = get_env_variable("APP_NAME", "Savantly BI").strip() or "Savantly BI"
+    _primary = get_env_variable("BI_COLOR_PRIMARY", "#007c7c")  # 5.0:1 against white text
+    _primary_dark = get_env_variable("BI_COLOR_PRIMARY_DARK", "#04e5e5")  # 11.9:1 against #121212
+    APP_ICON = f"{PRODUCT_BRAND_ROUTE}/logo-light.svg"
+    _light_tokens = {
+        "brandLogoUrl": f"{PRODUCT_BRAND_ROUTE}/logo-light.svg",
+        "brandLogoAlt": APP_NAME,
+        "brandLogoHeight": "28px",
+        "brandSpinnerSvg": PRODUCT_SPINNER_SVG,
+        "colorPrimary": _primary,
+        "colorLink": _primary,
+    }
+    _dark_tokens = {
+        **_light_tokens,
+        "brandLogoUrl": f"{PRODUCT_BRAND_ROUTE}/logo-dark.svg",
+        "colorPrimary": _primary_dark,
+        "colorLink": _primary_dark,
+        # The bright primary needs dark text on a solid fill, such as a primary button.
+        "colorTextLightSolid": "#121212",
+    }
+    FAVICONS = [
+        {"href": f"{PRODUCT_BRAND_ROUTE}/mark.svg", "type": "image/svg+xml"},
+        {"href": f"{PRODUCT_BRAND_ROUTE}/favicon-32.png", "type": "image/png", "sizes": "32x32"},
+        {"href": f"{PRODUCT_BRAND_ROUTE}/apple-touch-icon.png", "rel": "apple-touch-icon",
+         "type": "image/png", "sizes": "180x180"},
+    ]
+    EMAIL_REPORTS_SUBJECT_PREFIX = f"[{APP_NAME}] "
+    EMAIL_REPORTS_CTA = f"Explore in {APP_NAME}"
+
+if _brand_logo:
+    # Do not set APP_ICON to None: Superset's "show_watermark" check then fails.
+    APP_ICON = BRAND_LOGO_ROUTE
+    _brand_tokens = {"brandLogoUrl": BRAND_LOGO_ROUTE, "brandLogoAlt": "Logo", "brandLogoHeight": "24px"}
+    _light_tokens = {**_light_tokens, **_brand_tokens}
+    _dark_tokens = {**_dark_tokens, **_brand_tokens}
+    if PRODUCT_BRAND:
+        LOGO_RIGHT_TEXT = APP_NAME
+
+if _light_tokens:
+    from superset.config import _THEME_DARK_BASE, _THEME_DEFAULT_BASE  # noqa: E402
+
+    THEME_DEFAULT = _theme(_THEME_DEFAULT_BASE, _light_tokens)
+    THEME_DARK = _theme(_THEME_DARK_BASE, _dark_tokens)
+
+ENABLE_UI_THEME_ADMINISTRATION = _flag("BI_THEME_ADMIN", False)
 
 
 import json
@@ -864,7 +965,7 @@ if not _rls_check_is_off(get_env_variable("GUEST_TOKEN_REQUIRE_RLS", "true")):
 # tag `draft`, unless an import from the brand repository made it (`is_managed_externally`).
 # rig/hq-access-check.sh proves it on each build. The hook sits beside this file in the image
 # (/app/draft_hook.py). A superset_config_docker.py that sets FLASK_APP_MUTATOR replaces the
-# hook, the roles endpoint and the brand logo route: call _franops_app_mutator(app) from that mutator.
+# hook, the roles endpoint and the brand routes: call _franops_app_mutator(app) from that mutator.
 # ---------------------------------------------------------------------------------------------
 def _install_draft_hook(app) -> None:
     import importlib.util
@@ -932,10 +1033,31 @@ def _install_brand_logo(app) -> None:
     app.add_url_rule(BRAND_LOGO_ROUTE, "franops_brand_logo", franops_brand_logo, methods=["GET"])
 
 
+def _install_product_brand(app) -> None:
+    """Serve the product brand files at PRODUCT_BRAND_ROUTE/<name>. No login: the login page shows them."""
+    if not _product_brand_files or "savantly_brand_file" in app.view_functions:
+        return
+    from flask import Response, abort
+
+    def savantly_brand_file(name: str):
+        entry = _product_brand_files.get(name)
+        if entry is None:
+            abort(404)
+        body, content_type = entry
+        return Response(
+            body,
+            mimetype=content_type,
+            headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"},
+        )
+
+    app.add_url_rule(f"{PRODUCT_BRAND_ROUTE}/<name>", "savantly_brand_file", savantly_brand_file, methods=["GET"])
+
+
 def _franops_app_mutator(app) -> None:
     _install_draft_hook(app)
     _install_franops_api(app)
     _install_brand_logo(app)
+    _install_product_brand(app)
 
 
 FLASK_APP_MUTATOR = _franops_app_mutator

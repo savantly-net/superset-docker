@@ -7,6 +7,8 @@ FROM apache/superset:${BASE_TAG:-7.0.0rc3}
 
 COPY --chown=superset config/superset_config.py config/draft_hook.py config/franops_api.py /app/
 COPY --chown=superset --chmod=755 config/franops-init.sh /app/franops-init.sh
+# The Savantly BI brand files (logo, favicon). The config serves them from memory: no package write.
+COPY --chown=superset config/savantly_brand /app/savantly_brand
 ENV SUPERSET_CONFIG_PATH=/app/superset_config.py
 
 # franops-bi, for `franops-bi roles apply` in the init task and the roles endpoint (S5.9).
