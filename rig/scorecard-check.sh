@@ -17,6 +17,9 @@ cd "$(dirname "$0")/.."
 SOURCES="${1:-../franops-data-dbt/sources/bi}"
 URL="http://127.0.0.1:${RIG_SUPERSET_PORT:-18388}"
 A_KEYS=(loc-001 crigloca00000000000000001 crigloca00000000000000002)
+# The names of the crigloca locations (rig/warehouse/seed.sql). The scorecard charts group by
+# location_name, and the check reads whose row it is from the name.
+A_NAMES=(Lafayette Broomfield)
 CLAUSE="location_key IN ('loc-001','crigloca00000000000000001','crigloca00000000000000002')"
 PLAN="$(mktemp)"
 cleanup() {
@@ -29,6 +32,7 @@ trap cleanup EXIT
 [ -d "$SOURCES/callrail" ] || { echo "FAIL: no callrail folder in $SOURCES" >&2; exit 1; }
 allow=()
 for k in "${A_KEYS[@]}"; do allow+=(--allow "$k"); done
+for n in "${A_NAMES[@]}"; do allow+=(--allow-name "$n"); done
 check() { python3 scripts/rls_check.py --url "$URL" --plan "$PLAN" "${allow[@]}" "$@"; }
 
 rig/rig.sh up

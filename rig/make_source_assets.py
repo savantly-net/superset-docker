@@ -13,8 +13,9 @@ and a published dashboard. It exports the dashboard and writes charts/, dashboar
 into the folder. It drops databases/ and metadata.yaml: a source folder holds no database
 (design/bi-image.md), and the deploy takes both from the brand's bi/.
 
-Each chart groups by location_key. The guest token clause filters on location_key, and the RLS
-check (scripts/rls_check.py) reads whose row it is from that column. The mart stores counts only
+Each chart groups by location_name, the name that the mart builds from dim_location. The guest
+token clause filters on location_key, and the RLS check (scripts/rls_check.py) adds that column
+to each query to read whose row it is. The dataset names the key and the name columns. The mart stores counts only
 (FR-4.6), so each ratio is a metric over sums, and baseline_calls is never summed over days.
 """
 
@@ -57,6 +58,31 @@ def _warehouse_id(s: Superset) -> int:
     raise SystemExit(f"no database with uuid {b.WAREHOUSE_UUID}: deploy the brand fixture first")
 
 
+COLUMN_NAMES = {
+    "location_name": ("Location", "The location's name. A call with no location shows its "
+                      "franchisee with (no location), or Unmapped."),
+    "franchisee_name": ("Franchisee", "The franchisee's name. A call with no franchisee shows "
+                        "No franchisee, or Unmapped."),
+    "location_key": ("Location key", None),
+    "franchisee_key": ("Franchisee key", None),
+}
+
+
+def _columns(s: Superset, ds_id: int) -> list[dict]:
+    """The dataset's columns, with the verbose name and description of COLUMN_NAMES."""
+    keep = ("id", "column_name", "type", "is_dttm", "groupby", "filterable")
+    columns = []
+    for c in s.get(f"/api/v1/dataset/{ds_id}")["result"]["columns"]:
+        column = {k: c[k] for k in keep if k in c}
+        verbose, description = COLUMN_NAMES.get(c["column_name"], (None, None))
+        if verbose:
+            column["verbose_name"] = verbose
+        if description:
+            column["description"] = description
+        columns.append(column)
+    return columns
+
+
 def _chart(s: Superset, name: str, viz: str, ds_id: int, dash_id: int, params: dict) -> dict:
     params = {"datasource": f"{ds_id}__table", "viz_type": viz, **params}
     _, chart = s.request("POST", "/api/v1/chart/", {
@@ -80,6 +106,7 @@ def main(out_dir: str) -> None:
         "description": "CallRail calls of each location and day (franops_sources). Counts "
                        "only: each ratio is a metric over sums.",
         "main_dttm_col": "date",
+        "columns": _columns(s, ds["id"]),
         "metrics": [
             {"metric_name": n, "verbose_name": v, "expression": e, "d3format": f,
              "description": d}
@@ -90,13 +117,13 @@ def main(out_dir: str) -> None:
         "dashboard_title": "Calls scorecard", "published": True,
     }, expect=201)
     table = _chart(s, "Calls by location", "table", ds["id"], dash["id"], {
-        "query_mode": "aggregate", "groupby": ["location_key"],
+        "query_mode": "aggregate", "groupby": ["location_name"],
         "metrics": [m[0] for m in METRICS], "row_limit": 1000,
         "order_desc": True, "timeseries_limit_metric": "calls",
     })
     line = _chart(s, "Calls per day by location", "echarts_timeseries_line", ds["id"],
                   dash["id"], {
-        "x_axis": "date", "time_grain_sqla": "P1D", "groupby": ["location_key"],
+        "x_axis": "date", "time_grain_sqla": "P1D", "groupby": ["location_name"],
         "metrics": ["calls"], "row_limit": 10000, "truncate_metric": True,
     })
 

@@ -91,10 +91,12 @@ RIG_SKIP_BUILD=1 rig/logo-check.sh
   (`location_key IN ('loc-001')`) on each dashboard that holds a certified chart, and calls
   `POST /api/v1/chart/data`. It fails if a row has a key of another franchisee (exit 3), or if it cannot
   judge (exit 1): no certified chart, a refused login or mint, a chart that answers other than `200`, an
-  empty answer, or rows with no `location_key`. It runs with OAuth off, then with OAuth on, on the same
+  empty answer, or rows with neither `location_key` nor `location_name`. It runs with OAuth off, then with OAuth on, on the same
   metadata database. Its negative test turns the validator off (`GUEST_TOKEN_REQUIRE_RLS=false`), mints a
   token with no `rls` rule, and fails unless the check exits 3. `scripts/rls_check.py` takes the URL, the
-  plan, the clause and the allowed keys as inputs. Its only planner is the rig's `rls-plan`, which also
+  plan, the clause and the allowed keys as inputs. A chart that groups by `location_name` has no key column,
+  and a guest token cannot add one (Superset answers 403), so `--allow-name` gives the allowed names. A
+  location name is unique (`franops_label` of franops_core). Its only planner is the rig's `rls-plan`, which also
   rewrites the `GuestIssuer` and `Embed` roles and the service account, so a plan for another BI is
   hand-made for now.
 - `rig/oidc-login-check.sh` is the OIDC login check (S5.2). It starts the rig in OAuth mode with
