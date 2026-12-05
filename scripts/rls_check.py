@@ -128,7 +128,15 @@ def run(args: argparse.Namespace) -> int:
     if not charts:
         print("FAIL: the plan holds no certified chart; the check has nothing to judge")
         return CANNOT_JUDGE
-    allowed = set(args.allow)
+    allowed = set(args.allow) | set(args.allow_name)
+
+    def owner(row: dict) -> str:
+        # A chart that groups by the name (location_name) has no key column. A guest token
+        # cannot add a column to the chart's query (Superset answers 403), so the check reads
+        # the name. A name is unique for each location (franops_label of franops_core).
+        if args.key_column in row:
+            return str(row[args.key_column])
+        return str(row[args.name_column])
     rls = [] if args.no_rls else [{"clause": args.clause}]
     username = args.service_username or plan.get("serviceUsername") or "franops_guest_issuer"
     bearer = service_token(args.url, username, args.service_password)
@@ -146,10 +154,10 @@ def run(args: argparse.Namespace) -> int:
             where = f"{label} on dashboard {dash['id']}"
             if not rows:
                 raise CheckError(f"{where}: no row; an empty answer proves nothing")
-            if any(args.key_column not in row for row in rows):
-                raise CheckError(f"{where}: a row has no {args.key_column!r} column, so the "
-                                 "check cannot read whose row it is")
-            others = sorted({str(r[args.key_column]) for r in rows} - allowed)
+            if any(args.key_column not in row and args.name_column not in row for row in rows):
+                raise CheckError(f"{where}: a row has neither {args.key_column!r} nor "
+                                 f"{args.name_column!r}, so the check cannot read whose row it is")
+            others = sorted({owner(row) for row in rows} - allowed)
             if others:
                 leaks.append(f"{where}: {len(rows)} rows, keys outside the token's "
                              f"franchisee: {', '.join(others)}")
@@ -177,6 +185,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--allow", action="append", default=[], required=True,
                    help="a key of franchisee A; repeatable")
     p.add_argument("--key-column", default="location_key")
+    p.add_argument("--name-column", default="location_name",
+                   help="the column that a chart with no key column groups by")
+    p.add_argument("--allow-name", action="append", default=[],
+                   help="a location name of franchisee A, for a chart that groups by name; repeatable")
     p.add_argument("--service-username", default=os.environ.get("RLS_CHECK_SERVICE_USERNAME"))
     p.add_argument("--service-password",
                    default=os.environ.get("RLS_CHECK_SERVICE_PASSWORD", "svc-rig-pass"))
